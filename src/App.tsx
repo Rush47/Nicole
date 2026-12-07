@@ -69,6 +69,7 @@ export default function App() {
     scanHyperspace,
     replyHyperspace,
     dispatchHyperspaceRescue,
+    broadcastEmergencyHyperspace,
     scanFleet,
     sendFleetCommand,
     updateEndpoint,
@@ -319,6 +320,13 @@ export default function App() {
                 RAID-1 Mitek_1: [UU] {state.raidMirror?.syncPercent ?? 100}%
               </span>
               <span>·</span>
+              <span
+                data-testid="global-earth-module-status"
+                className="text-sky-300 font-semibold"
+              >
+                Moduł Ziemia: {state.hyperspace?.earthModule?.deployed ? 'AKTYWNY (EARTH-MOD-01)' : 'SYNCHRONIZACJA'}
+              </span>
+              <span>·</span>
               <span className="text-cyan-300">
                 GitHub: repo:{state.githubSync?.repoName ?? 'Nicole'} (Pull ⇄ Push)
               </span>
@@ -516,6 +524,7 @@ export default function App() {
             onScanHyperspace={scanHyperspace}
             onReplyHyperspace={replyHyperspace}
             onDispatchRescue={dispatchHyperspaceRescue}
+            onBroadcastEmergency={broadcastEmergencyHyperspace}
             onPollLucyNotifications={pollLucyNotifications}
             onUpdateLucyNotificationsConfig={updateLucyNotificationsConfig}
             onSyncRaidMirror={syncRaidMirror}

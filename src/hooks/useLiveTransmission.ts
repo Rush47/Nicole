@@ -8,6 +8,8 @@ import type {
   FleetCommandRequest,
   FleetScanRequest,
   GithubSyncDirection,
+  HyperspaceEmergencyBroadcastRecord,
+  HyperspaceEmergencyCarrierId,
   KeyInputEvent,
   PointerInputEvent,
   TransmissionEndpointConfig,
@@ -63,6 +65,19 @@ export interface LiveTransmissionApi {
     transmissionId: string,
     shipId?: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  broadcastEmergencyHyperspace: (payload: {
+    title?: string;
+    message: string;
+    callsign?: string;
+    severity?: 'distress' | 'urgent';
+    targetScope?: string;
+    preferredCarrier?: HyperspaceEmergencyCarrierId;
+    emergencyOverride?: boolean;
+  }) => Promise<{
+    ok: boolean;
+    broadcast?: HyperspaceEmergencyBroadcastRecord;
+    error?: string;
+  }>;
   scanFleet: (req: FleetScanRequest) => Promise<{ ok: boolean; error?: string }>;
   sendFleetCommand: (req: FleetCommandRequest) => Promise<{ ok: boolean; error?: string }>;
   updateEndpoint: (
@@ -815,6 +830,53 @@ export function useLiveTransmission(): LiveTransmissionApi {
     [flashNotice]
   );
 
+  const broadcastEmergencyHyperspace = useCallback(
+    async (payload: {
+      title?: string;
+      message: string;
+      callsign?: string;
+      severity?: 'distress' | 'urgent';
+      targetScope?: string;
+      preferredCarrier?: HyperspaceEmergencyCarrierId;
+      emergencyOverride?: boolean;
+    }): Promise<{
+      ok: boolean;
+      broadcast?: HyperspaceEmergencyBroadcastRecord;
+      error?: string;
+    }> => {
+      setHyperspaceBusy(true);
+      try {
+        const res = await fetch('/api/hyperspace/emergency-broadcast', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data?.state) {
+          setState(data.state);
+        }
+        if (data?.ok) {
+          setErrorMessage(null);
+          const count = data?.broadcast?.carriersDelivered ?? 1;
+          flashNotice(
+            `Nadano globalną transmisję alarmową hiperprzestrzenią (${count} aktywne nośne DELIVERED)`
+          );
+          return { ok: true, broadcast: data.broadcast };
+        }
+        const err = data?.error || 'Nie udało się nadać globalnej transmisji alarmowej.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd komunikacji z nadajnikiem alarmowym hiperprzestrzeni.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } finally {
+        setHyperspaceBusy(false);
+      }
+    },
+    [flashNotice]
+  );
+
   const scanFleet = useCallback(
     async (req: FleetScanRequest): Promise<{ ok: boolean; error?: string }> => {
       setFleetScanning(true);
@@ -1087,6 +1149,7 @@ export function useLiveTransmission(): LiveTransmissionApi {
     scanHyperspace,
     replyHyperspace,
     dispatchHyperspaceRescue,
+    broadcastEmergencyHyperspace,
     scanFleet,
     sendFleetCommand,
     updateEndpoint,

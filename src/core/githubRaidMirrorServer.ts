@@ -42,7 +42,11 @@ const TRACKED_ROOT_FILES = [
 
 const TRACKED_DIRECTORIES = ['src', 'linux_shadow_si_vm'];
 
-const TRACKED_DATA_FILES = ['data/mitek_1_manifest.json', 'data/shadow-si-state.json'];
+const TRACKED_DATA_FILES = [
+  'data/mitek_1_manifest.json',
+  'data/earth_module_manifest.json',
+  'data/shadow-si-state.json',
+];
 
 const TEXT_EXTENSIONS = new Set([
   '.ts',

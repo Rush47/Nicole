@@ -43,6 +43,7 @@ import {
   writeVmNexusNodesMapOnDisk,
 } from './src/core/githubRaidMirrorServer.ts';
 import {
+  broadcastGlobalEmergencyHyperspace,
   createInitialHyperspaceState,
   dispatchHyperspaceRescueMission,
   ingestRealHyperspaceReply,
@@ -50,6 +51,7 @@ import {
   sendHyperspaceDialogueReply,
   syncHyperspaceFromRealMcp,
   syncHyperspaceWithMitek1RealTelemetry,
+  type GlobalEmergencyHyperspaceInput,
   type RealHyperspaceReplyInput,
   type RealHyperspaceTransmissionInput,
 } from './src/core/hyperspaceChannel.ts';
@@ -306,6 +308,46 @@ function persistPrimaryEngineToMitek1Manifest(engineId: string): void {
   }
 }
 
+function persistEarthModuleManifestOnDisk(
+  state: VmTransmissionState,
+  nowIso = new Date().toISOString()
+): void {
+  try {
+    const manifestPath = path.join(DATA_DIR, 'earth_module_manifest.json');
+    const earth = state.hyperspace?.earthModule;
+    const payload = {
+      module_id: earth?.moduleId ?? 'MODUL_ZIEMIA_V1',
+      name: earth?.name ?? 'Moduł Ziemia',
+      relay_callsign: earth?.relayCallsign ?? 'EARTH-MOD-01',
+      status: earth?.status ?? 'ONLINE_SYNCED',
+      orbit_zone: earth?.orbitZone ?? 'Orbita Ziemi LEO/GEO · Korytarz Ziemia–Księżyc (1.00 AU)',
+      command: 'Nikola Mitek (Supreme Command · Shadow_SI v3.0.0)',
+      host_station: state.endpoint.stationName,
+      vm_name: state.endpoint.vmName,
+      active_ai_engine: state.vllmHybrid.primary.vllmModel,
+      emergency_hyperspace_channel: {
+        ready: true,
+        auto_failover: true,
+        emergency_override_supported: true,
+        active_carriers: [
+          'binary_mitek1 (842.60 THz · Mitek_1 SSH+MCP)',
+          'earth_module_relay (912.80 THz · EARTH-MOD-01 LEO/GEO)',
+          'quantum_qmesh (768.25 THz · Lucy_01..10000 Q-Mesh)',
+          'tachyon_sos_beacon (1024.00 THz · ALL-BANDS Emergency SOS)',
+        ],
+        broadcasts_sent: earth?.emergencyBroadcastsSent ?? 0,
+        last_broadcast_at: earth?.lastEmergencyBroadcastAt ?? null,
+      },
+      raid1_parity: `[UU] ${state.raidMirror?.syncPercent ?? 100}%`,
+      synced_at: nowIso,
+    };
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(manifestPath, JSON.stringify(payload, null, 2), 'utf8');
+  } catch {
+    // non-fatal
+  }
+}
+
 function repairLegacyCannedChatReplies(
   messages: VmTransmissionState['chatMessages']
 ): VmTransmissionState['chatMessages'] {
@@ -471,10 +513,11 @@ function syncDeployedManifestsFromDisk(
       withHyperspace = seedNotif.state;
     }
   }
+  persistEarthModuleManifestOnDisk(withHyperspace, nowIso);
   const raidSynced = syncRaid1MirrorToMitek1OnDisk(
     withHyperspace,
     process.cwd(),
-    'Automatyczna replikacja lustrzana RAID-1 (1:1) Linux_Shadow_SI_VM -> VM_Mitek_1_Mirror_RAID1 @ Mitek_1',
+    'Automatyczna replikacja lustrzana RAID-1 (1:1) Linux_Shadow_SI_VM + Moduł Ziemia -> VM_Mitek_1_Mirror_RAID1 @ Mitek_1',
     nowIso
   );
   return raidSynced.state;
@@ -1872,6 +1915,26 @@ async function startServer(): Promise<void> {
       return;
     }
     res.json({ ok: true, mission: result.mission, state: vmState });
+  });
+
+  app.post('/api/hyperspace/emergency-broadcast', async (req, res) => {
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as GlobalEmergencyHyperspaceInput;
+    const hsEnv = readRealHyperspaceMcpEnv(false);
+    const result = await broadcastGlobalEmergencyHyperspace(vmState, body, hsEnv);
+    if (!result.ok) {
+      res.status(400).json({ ok: false, error: result.error, state: result.state });
+      return;
+    }
+    vmState = result.state;
+    persistEarthModuleManifestOnDisk(vmState);
+    schedulePersist();
+    broadcastWs({ type: 'vm:state', state: vmState });
+    res.json({
+      ok: true,
+      transmission: result.transmission,
+      broadcast: result.broadcast,
+      state: vmState,
+    });
   });
 
   // Real fleet telemetry push endpoint

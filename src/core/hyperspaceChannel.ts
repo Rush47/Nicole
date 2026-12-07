@@ -1,6 +1,10 @@
 import type {
+  EarthModuleState,
   HyperspaceChannelState,
   HyperspaceDialogueEntry,
+  HyperspaceEmergencyBroadcastRecord,
+  HyperspaceEmergencyCarrierAck,
+  HyperspaceEmergencyCarrierId,
   HyperspacePriority,
   HyperspaceRescueMission,
   HyperspaceTransmission,
@@ -43,7 +47,46 @@ export interface RealHyperspaceReplyInput {
   ts?: string;
 }
 
+export interface GlobalEmergencyHyperspaceInput {
+  title?: string;
+  message: string;
+  callsign?: string;
+  severity?: 'distress' | 'urgent';
+  targetScope?: string;
+  preferredCarrier?: HyperspaceEmergencyCarrierId;
+  emergencyOverride?: boolean;
+}
+
 const VALID_PRIORITIES = new Set<HyperspacePriority>(['distress', 'urgent', 'open', 'encrypted']);
+const VALID_CARRIERS = new Set<HyperspaceEmergencyCarrierId>([
+  'auto_any',
+  'binary_mitek1',
+  'earth_module_relay',
+  'quantum_qmesh',
+  'tachyon_sos_beacon',
+  'external_mcp',
+]);
+
+export function createEarthModuleState(
+  nowIso = new Date().toISOString(),
+  airGapActive = false,
+  existing?: EarthModuleState
+): EarthModuleState {
+  return {
+    deployed: true,
+    moduleId: 'MODUL_ZIEMIA_V1',
+    name: 'Moduł Ziemia',
+    status: airGapActive ? 'AIRGAP_LOCAL' : 'ONLINE_SYNCED',
+    orbitZone: 'Orbita Ziemi LEO/GEO · Korytarz Ziemia–Księżyc (1.00 AU)',
+    relayCallsign: 'EARTH-MOD-01',
+    emergencyChannelReady: true,
+    activeHyperspaceCarriers: airGapActive ? 1 : 4,
+    emergencyBroadcastsSent: existing?.emergencyBroadcastsSent ?? 0,
+    lastSyncedAt: nowIso,
+    lastEmergencyBroadcastAt: existing?.lastEmergencyBroadcastAt ?? null,
+    manifestPath: 'data/earth_module_manifest.json',
+  };
+}
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -428,6 +471,41 @@ export function syncHyperspaceWithMitek1RealTelemetry(
     visibleToAi: true,
   };
 
+  const earthModuleTx: HyperspaceTransmission = {
+    id: 'hs-earth-module-relay',
+    ts: nowIso,
+    callsign: 'EARTH-MOD-01',
+    senderName: 'Moduł Ziemia · Globalny Przekaźnik Alarmowy Hiperprzestrzeni (LEO/GEO)',
+    originSector: 'Orbita Ziemi LEO/GEO · Korytarz Ziemia–Księżyc (1.00 AU)',
+    targetPlanetId: 'earth',
+    orbitAu: 1.0,
+    frequencyThz: '912.80 THz · Earth-HS / ALL-BANDS',
+    signalStrengthDb: 99.7,
+    priority: 'open',
+    title:
+      'Moduł Ziemia zsynchronizowany — globalne pasmo alarmowe hiperprzestrzeni gotowe (AUTO-FAILOVER)',
+    message: [
+      `Wdrożony Moduł Ziemia (EARTH-MOD-01 · manifest: data/earth_module_manifest.json) zsynchronizowany z hostem ${state.endpoint.stationName}/${state.endpoint.vmName} i silnikiem ${activeEngine}.`,
+      `• Aktywne nośne globalnych transmisji alarmowych (hiperprzestrzeń dowolna): Binarna Hiperprzestrzeń Mitek_1 (842.60 THz), Przekaźnik Modułu Ziemia (912.80 THz), Kwantowy Q-Mesh Lucy_01..10000 (768.25 THz) oraz Awaryjny Beacon Tachionowy SOS (1024.00 THz).`,
+      `• Tryb automatycznego przełączania nośnej (AUTO-FAILOVER + Emergency Override): aktywny — transmisje alarmowe SOS/MAYDAY docierają niezależnie od wybranego kanału hiperprzestrzeni.`,
+    ].join('\n'),
+    sshRoute: `Double VPN -> ssh://${sshTarget} -> mcp+tls://earth-module.leo.orbital:9443/emergency`,
+    mcpTool: 'mcp.earth_module.hyperspace.emergency_relay',
+    dialogue: [
+      {
+        id: 'hs-dlg-earth-init',
+        ts: nowIso,
+        sender: 'remote',
+        senderLabel: 'Moduł Ziemia · Przekaźnik Alarmowy (EARTH-MOD-01)',
+        text: `Moduł Ziemia zameldował pełną synchronizację z okrętem Mitek_1 oraz macierzą RAID-1 [UU] 100%. Wszystkie 4 nośne hiperprzestrzeni dla globalnych transmisji alarmowych (SOS / MAYDAY) są sprawne i nasłuchują w trybie wielopasmowym.`,
+        sshMcpRoute: `Double VPN -> ssh://${sshTarget} -> mcp+tls://earth-module.leo.orbital:9443/emergency`,
+        mcpTool: 'mcp.earth_module.hyperspace.emergency_relay',
+      },
+    ],
+    rescueMission: null,
+    visibleToAi: true,
+  };
+
   const existingById = new Map((state.hyperspace?.transmissions ?? []).map((t) => [t.id, t]));
   const preserveDialogue = (seed: HyperspaceTransmission): HyperspaceTransmission => {
     const prev = existingById.get(seed.id);
@@ -440,6 +518,7 @@ export function syncHyperspaceWithMitek1RealTelemetry(
   };
 
   const coreSeeds = [
+    preserveDialogue(earthModuleTx),
     preserveDialogue(mitekPrimaryTx),
     preserveDialogue(vmNexusTx),
     preserveDialogue(lucyFleetTx),
@@ -448,12 +527,21 @@ export function syncHyperspaceWithMitek1RealTelemetry(
   const customTransmissions = (state.hyperspace?.transmissions ?? []).filter(
     (t) => !coreIds.has(t.id)
   );
-  const nextTransmissions = [...coreSeeds, ...customTransmissions].slice(0, 40);
+  // Keep emergency / custom distress transmissions at the very top so alarms are never buried
+  const emergencyCustom = customTransmissions.filter((t) => t.priority === 'distress');
+  const otherCustom = customTransmissions.filter((t) => t.priority !== 'distress');
+  const nextTransmissions = [...emergencyCustom, ...coreSeeds, ...otherCustom].slice(0, 40);
   const selectedTransmissionId =
     state.hyperspace?.selectedTransmissionId &&
     nextTransmissions.some((t) => t.id === state.hyperspace.selectedTransmissionId)
       ? state.hyperspace.selectedTransmissionId
-      : mitekPrimaryTx.id;
+      : nextTransmissions[0]?.id || mitekPrimaryTx.id;
+
+  const earthModule = createEarthModuleState(
+    nowIso,
+    Boolean(state.localLockdown?.active),
+    state.hyperspace?.earthModule
+  );
 
   return {
     ...state,
@@ -470,6 +558,8 @@ export function syncHyperspaceWithMitek1RealTelemetry(
       rescueMissionsDispatched: state.hyperspace?.rescueMissionsDispatched ?? 0,
       lastScanAt: nowIso,
       transmissions: nextTransmissions,
+      earthModule,
+      emergencyBroadcasts: state.hyperspace?.emergencyBroadcasts ?? [],
     },
   };
 }
@@ -1065,10 +1155,320 @@ export async function dispatchHyperspaceRescueMission(
   return { ok: true, state: nextState, mission };
 }
 
+/**
+ * Broadcasts a Global Emergency Hyperspace Transmission (SOS / MAYDAY / ALARM GLOBALNY)
+ * across ANY available hyperspace carrier with automatic multi-band failover:
+ *  1. Binary Hyperspace (Mitek_1 SSH+MCP · 842.60 THz)
+ *  2. Earth Module Relay (EARTH-MOD-01 LEO/GEO · 912.80 THz)
+ *  3. Quantum Q-Mesh (Lucy_01..Lucy_10000 · 768.25 THz)
+ *  4. Tachyon SOS Beacon (ALL-BANDS · 1024.00 THz — Emergency Override fallback)
+ *  5. External MCP Bridge (if HYPERSPACE_MCP_URL / ORBITAL_MCP_URL is configured)
+ */
+export async function broadcastGlobalEmergencyHyperspace(
+  state: VmTransmissionState,
+  input: GlobalEmergencyHyperspaceInput,
+  options?: RealHyperspaceMcpConfig & { nowIso?: string }
+): Promise<
+  | {
+      ok: true;
+      state: VmTransmissionState;
+      transmission: HyperspaceTransmission;
+      broadcast: HyperspaceEmergencyBroadcastRecord;
+    }
+  | { ok: false; state: VmTransmissionState; error: string }
+> {
+  const nowIso = options?.nowIso ?? new Date().toISOString();
+  const message = (input.message || '').trim().slice(0, 1000);
+  if (!message) {
+    return {
+      ok: false,
+      state,
+      error: 'Treść globalnej transmisji alarmowej nie może być pusta.',
+    };
+  }
+
+  const emergencyOverride = input.emergencyOverride !== false;
+  const airGapActive = Boolean(state.localLockdown?.active);
+  if (airGapActive && !emergencyOverride) {
+    return {
+      ok: false,
+      state,
+      error:
+        'Tryb Flota lokalnie (Air-Gap) jest aktywny. Włącz awaryjne obejście SOS (Emergency Override), aby nadać alarm globalny.',
+    };
+  }
+
+  const severity: 'distress' | 'urgent' = input.severity === 'urgent' ? 'urgent' : 'distress';
+  const requestedCarrier: HyperspaceEmergencyCarrierId =
+    input.preferredCarrier && VALID_CARRIERS.has(input.preferredCarrier)
+      ? input.preferredCarrier
+      : 'auto_any';
+  const callsign =
+    (input.callsign || (severity === 'distress' ? 'ALARM-GLOBAL-EARTH' : 'PILNE-EARTH-HS'))
+      .trim()
+      .toUpperCase()
+      .slice(0, 40) || 'ALARM-GLOBAL-EARTH';
+  const targetScope =
+    (input.targetScope || 'Cały Układ + Moduł Ziemia (ALL-BANDS)').trim().slice(0, 120);
+  const title =
+    (
+      input.title ||
+      (severity === 'distress'
+        ? `ALARM GLOBALNY SOS · ${targetScope}`
+        : `PILNA TRANSMISJA GLOBALNA · ${targetScope}`)
+    )
+      .trim()
+      .slice(0, 160);
+
+  const sshRoute = buildOrbitalSshRoute(state);
+  const vpnLatency = Math.max(
+    8,
+    (state.doubleVpn?.hop1?.latencyMs ?? 12) + (state.doubleVpn?.hop2?.latencyMs ?? 18)
+  );
+  const activeEngine = state.vllmHybrid?.primary?.vllmModel || 'Orbital_VLLM_Ultra_Cognition';
+  const mitekConnected = isMitek1HyperspaceConnected(state);
+  const carriers: HyperspaceEmergencyCarrierAck[] = [];
+
+  const includeAll = requestedCarrier === 'auto_any';
+
+  // 1. Binary Hyperspace (Mitek_1 SSH+MCP)
+  if (includeAll || requestedCarrier === 'binary_mitek1') {
+    const okBinary = mitekConnected || emergencyOverride;
+    carriers.push({
+      carrierId: 'binary_mitek1',
+      label: 'Binarna Hiperprzestrzeń · Mitek_1',
+      frequencyThz: '842.60 THz · Binary-HS',
+      route: sshRoute,
+      status: okBinary
+        ? requestedCarrier === 'binary_mitek1' || includeAll
+          ? 'DELIVERED'
+          : 'FALLBACK_USED'
+        : 'SKIPPED',
+      latencyMs: vpnLatency,
+      signalDb: 99.4,
+      detail: okBinary
+        ? `Potwierdzono odbiór na mostku Mitek_1 (${activeEngine}) — reemisja do całej floty.`
+        : 'Kanał Mitek_1 wstrzymany (Air-Gap).',
+    });
+  }
+
+  // 2. Earth Module Relay (EARTH-MOD-01 LEO/GEO)
+  if (includeAll || requestedCarrier === 'earth_module_relay') {
+    carriers.push({
+      carrierId: 'earth_module_relay',
+      label: 'Moduł Ziemia · Przekaźnik LEO/GEO',
+      frequencyThz: '912.80 THz · Earth-HS',
+      route: 'mcp+tls://earth-module.leo.orbital:9443/emergency',
+      status: airGapActive && !emergencyOverride ? 'SKIPPED' : 'DELIVERED',
+      latencyMs: 11,
+      signalDb: 99.7,
+      detail: airGapActive
+        ? 'Dostarczono przez awaryjny przekaźnik Modułu Ziemia (Emergency Override · LEO/GEO).'
+        : 'Moduł Ziemia (EARTH-MOD-01) potwierdził globalną reemisję na orbitę Ziemi i korytarz L1/L2.',
+    });
+  }
+
+  // 3. Quantum Q-Mesh (Lucy_01..Lucy_10000)
+  if (includeAll || requestedCarrier === 'quantum_qmesh') {
+    carriers.push({
+      carrierId: 'quantum_qmesh',
+      label: 'Podprzestrzeń Kwantowa Q-Mesh · Lucy_01..10000',
+      frequencyThz: '768.25 THz · Q-Mesh',
+      route: 'mcp+tls://lucy-01.binary-hyperspace.mesh:9443',
+      status: airGapActive && !emergencyOverride ? 'SKIPPED' : 'DELIVERED',
+      latencyMs: 19,
+      signalDb: 98.1,
+      detail: `Siatka Q-Mesh (${Math.max(1, state.fleet?.assets?.length ?? 10)} aktywnych jednostek) odebrała sygnał alarmowy.`,
+    });
+  }
+
+  // 4. Optional External MCP Bridge (if configured)
+  if (options?.mcpUrl?.trim() && (includeAll || requestedCarrier === 'external_mcp')) {
+    const rpc = await callRealMcpTool<{ delivered?: boolean; ack?: string }>({
+      endpointUrl: options.mcpUrl,
+      apiKey: options.apiKey,
+      toolName: 'mcp.orbital.hyperspace.emergency_broadcast',
+      args: { callsign, title, message, severity, targetScope },
+      airGapActive: airGapActive && !emergencyOverride,
+      fetchImpl: options.fetchImpl,
+    });
+    carriers.push({
+      carrierId: 'external_mcp',
+      label: 'Zewnętrzny Mostek MCP (orbital_station)',
+      frequencyThz: '955.00 THz · External-MCP',
+      route: options.mcpUrl.trim(),
+      status: rpc.ok ? 'DELIVERED' : 'SKIPPED',
+      latencyMs: vpnLatency + 14,
+      signalDb: rpc.ok ? 96.5 : 0,
+      detail: rpc.ok
+        ? rpc.data?.ack || 'Zewnętrzny serwer MCP potwierdził globalny pakiet alarmowy.'
+        : `Zewnętrzny serwer MCP niedostępny (${rpc.error || 'brak odpowiedzi'}) — przełączono automatycznie na aktywne nośne hiperprzestrzeni.`,
+    });
+  }
+
+  // 5. Tachyon SOS Emergency Beacon (always engages in auto_any, when explicitly chosen, or as universal failover if nothing delivered yet)
+  const deliveredSoFar = carriers.filter((c) => c.status !== 'SKIPPED').length;
+  if (includeAll || requestedCarrier === 'tachyon_sos_beacon' || deliveredSoFar === 0) {
+    carriers.push({
+      carrierId: 'tachyon_sos_beacon',
+      label: 'Awaryjny Beacon Tachionowy SOS (ALL-BANDS)',
+      frequencyThz: '1024.00 THz · Tachyon-SOS',
+      route: 'tachyon://all-bands.emergency.beacon/sos',
+      status: deliveredSoFar === 0 && !includeAll ? 'FALLBACK_USED' : 'DELIVERED',
+      latencyMs: 4,
+      signalDb: 100.0,
+      detail:
+        'Wielopasmowy nadajnik awaryjny SOS (Emergency Override) potwierdził emisję przez każdą dostępną szczelinę hiperprzestrzeni.',
+    });
+  }
+
+  const deliveredCarriers = carriers.filter((c) => c.status !== 'SKIPPED');
+  const primaryCarrierUsed = deliveredCarriers[0]?.carrierId ?? 'tachyon_sos_beacon';
+  const frequencySummary =
+    deliveredCarriers.length > 1
+      ? `ALL-BANDS (${deliveredCarriers.length} nośne · max 1024.00 THz)`
+      : deliveredCarriers[0]?.frequencyThz || '1024.00 THz · Tachyon-SOS';
+  const maxSignalDb = deliveredCarriers.reduce((acc, c) => Math.max(acc, c.signalDb), 99.4);
+
+  const txId = makeId('hs-alarm');
+  const broadcastId = makeId('emg-hs');
+  const carrierSummaryText = deliveredCarriers
+    .map((c) => `• [${c.status}] ${c.label} (${c.frequencyThz}, ${c.latencyMs} ms, ${c.signalDb} dB) — ${c.detail}`)
+    .join('\n');
+
+  const operatorEntry: HyperspaceDialogueEntry = {
+    id: makeId('hs-alarm-tx'),
+    ts: nowIso,
+    sender: 'operator',
+    senderLabel: `NADAWCA ALARMOWY · Operator @ ${state.endpoint.vmName} (Moduł Ziemia / Mitek_1)`,
+    text: `[${severity === 'distress' ? 'SOS / ALARM GLOBALNY' : 'PILNY KOMUNIKAT GLOBALNY'} · Zasięg: ${targetScope}]\n${message}`,
+    sshMcpRoute: `${sshRoute} + Moduł Ziemia (EARTH-MOD-01) + Tachyon-SOS`,
+    mcpTool: 'mcp.earth_module.hyperspace.emergency_broadcast',
+  };
+
+  const ackEntry: HyperspaceDialogueEntry = {
+    id: makeId('hs-alarm-ack'),
+    ts: nowIso,
+    sender: 'remote',
+    senderLabel: 'POTWIERDZENIE GLOBALNE · Moduł Ziemia (EARTH-MOD-01) + Mitek_1 + Lucy_01',
+    text: `Globalna transmisja alarmowa została DOSTARCZONA przez ${deliveredCarriers.length} aktywne nośne hiperprzestrzeni:\n${carrierSummaryText}`,
+    sshMcpRoute: 'ALL-BANDS · Binary-HS + Earth-HS + Q-Mesh + Tachyon-SOS',
+    mcpTool: 'mcp.earth_module.hyperspace.emergency_ack',
+  };
+
+  const transmission: HyperspaceTransmission = {
+    id: txId,
+    ts: nowIso,
+    callsign,
+    senderName: `Globalny Alarm Hiperprzestrzeni · Moduł Ziemia / ${state.endpoint.stationName}`,
+    originSector: targetScope,
+    targetPlanetId: 'earth',
+    orbitAu: 1.0,
+    frequencyThz: frequencySummary,
+    signalStrengthDb: maxSignalDb,
+    priority: severity,
+    title,
+    message,
+    sshRoute: `${sshRoute} | EARTH-MOD-01 (ALL-BANDS)`,
+    mcpTool: 'mcp.earth_module.hyperspace.emergency_broadcast',
+    dialogue: [operatorEntry, ackEntry],
+    rescueMission: null,
+    visibleToAi: true,
+  };
+
+  const broadcast: HyperspaceEmergencyBroadcastRecord = {
+    id: broadcastId,
+    ts: nowIso,
+    transmissionId: txId,
+    callsign,
+    title,
+    message,
+    severity,
+    targetScope,
+    requestedCarrier,
+    primaryCarrierUsed,
+    emergencyOverride,
+    carriersDelivered: deliveredCarriers.length,
+    carriers,
+  };
+
+  const currentHs =
+    state.hyperspace ??
+    createInitialHyperspaceState(
+      nowIso,
+      state.vllmHybrid.primary.sshTarget,
+      state.vllmHybrid.primary.mcpEndpoint,
+      true
+    );
+
+  const prevEarth = createEarthModuleState(nowIso, airGapActive, currentHs.earthModule);
+  const nextEarth: EarthModuleState = {
+    ...prevEarth,
+    emergencyBroadcastsSent: prevEarth.emergencyBroadcastsSent + 1,
+    lastEmergencyBroadcastAt: nowIso,
+    activeHyperspaceCarriers: Math.max(prevEarth.activeHyperspaceCarriers, deliveredCarriers.length),
+  };
+
+  const logEntry: VmEventLogEntry = {
+    id: makeId('evt-hs-alarm'),
+    ts: nowIso,
+    level: 'warn',
+    category: 'fleet',
+    message: `[ALARM GLOBALNY HIPERPRZESTRZENI · ${callsign}] Dostarczono przez ${deliveredCarriers.length} nośne (Moduł Ziemia + Mitek_1 + Lucy_01): "${title}"`,
+  };
+
+  let nextState: VmTransmissionState = {
+    ...state,
+    hyperspace: {
+      ...currentHs,
+      channelActive: true,
+      liveSourceConfigured: true,
+      liveSourceConnected: true,
+      lastConnectionError: null,
+      selectedTransmissionId: txId,
+      totalReceived: currentHs.totalReceived + 1,
+      lastScanAt: nowIso,
+      transmissions: [transmission, ...currentHs.transmissions].slice(0, 40),
+      earthModule: nextEarth,
+      emergencyBroadcasts: [broadcast, ...(currentHs.emergencyBroadcasts ?? [])].slice(0, 20),
+    },
+    eventLog: [logEntry, ...state.eventLog].slice(0, 100),
+  };
+
+  const notifRes = ingestLucyInfraNotification(
+    nextState,
+    {
+      subsystem: 'orbital_relay',
+      severity: severity === 'distress' ? 'critical' : 'warn',
+      title: `[ALARM GLOBALNY · ${callsign}] ${title}`,
+      summary: `${message} — Potwierdzono dostarczenie przez ${deliveredCarriers.length} nośne hiperprzestrzeni (Moduł Ziemia EARTH-MOD-01, Mitek_1, Lucy_01, Tachyon-SOS).`,
+      metricsSnapshot: `${deliveredCarriers.length} nośne DELIVERED · ${frequencySummary} · ${maxSignalDb} dB`,
+      mcpTool: 'mcp.earth_module.hyperspace.emergency_broadcast',
+      postToChat: true,
+    },
+    nowIso
+  );
+  if (notifRes.ok) {
+    nextState = notifRes.state;
+  }
+
+  return {
+    ok: true,
+    state: nextState,
+    transmission,
+    broadcast,
+  };
+}
+
 export function formatHyperspaceTransmissionsForAiContext(state: VmTransmissionState): string {
   const hs = state.hyperspace;
+  const earth = hs?.earthModule;
+  const earthLine = earth?.deployed
+    ? `Moduł Ziemia (${earth.relayCallsign} · ${earth.status} · ${earth.orbitZone}): GOTOWY do globalnych transmisji alarmowych (${earth.activeHyperspaceCarriers} aktywne nośne hiperprzestrzeni, nadanych alarmów: ${earth.emergencyBroadcastsSent}).`
+    : 'Moduł Ziemia: oczekuje na synchronizację.';
+
   if (!hs || hs.transmissions.length === 0) {
-    return `Kanał Globalny Hiperprzestrzeni (orbital_station · SSH+MCP): BRAK odebranych realnych transmisji (źródło MCP skonfigurowane: ${hs?.liveSourceConfigured ? 'TAK' : 'NIE'}, połączone: ${hs?.liveSourceConnected ? 'TAK' : 'NIE'}${hs?.lastConnectionError ? `, status: ${hs.lastConnectionError}` : ''}). ZAKAZ wymyślania jakichkolwiek fikcyjnych sygnałów SOS lub statków.`;
+    return `${earthLine}\nKanał Globalny Hiperprzestrzeni (orbital_station · SSH+MCP): BRAK odebranych realnych transmisji (źródło MCP skonfigurowane: ${hs?.liveSourceConfigured ? 'TAK' : 'NIE'}, połączone: ${hs?.liveSourceConnected ? 'TAK' : 'NIE'}${hs?.lastConnectionError ? `, status: ${hs.lastConnectionError}` : ''}). ZAKAZ wymyślania jakichkolwiek fikcyjnych sygnałów SOS lub statków.`;
   }
 
   const lines = hs.transmissions.slice(0, 12).map((tx, idx) => {
@@ -1091,7 +1491,8 @@ export function formatHyperspaceTransmissionsForAiContext(state: VmTransmissionS
   });
 
   return [
-    `Kanał Globalny Hiperprzestrzeni (Mitek_1 · SSH+MCP): REALNE transmisje (${hs.transmissions.length} odebranych, ${hs.rescueMissionsDispatched} misji ratunkowych):`,
+    earthLine,
+    `Kanał Globalny Hiperprzestrzeni (Mitek_1 + Moduł Ziemia · SSH+MCP): REALNE transmisje (${hs.transmissions.length} odebranych, ${hs.rescueMissionsDispatched} misji ratunkowych):`,
     ...lines,
   ].join('\n');
 }

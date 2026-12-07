@@ -261,7 +261,7 @@ export async function pollLucyFlagshipInfrastructure(
     const r = state.resources;
     const activeEngine = state.vllmHybrid.primary.vllmModel || 'Orbital_VLLM_Ultra_Cognition';
     const raidSync = state.raidMirror?.syncPercent ?? 100;
-    const raidHash = state.raidMirror?.parityChecksumSha256?.slice(0, 12) || 'verified';
+    const raidHash = state.raidMirror?.systemChecksumSha256?.slice(0, 12) || 'verified';
     const vpnLatency = state.doubleVpn.hop1.latencyMs + state.doubleVpn.hop2.latencyMs;
     const txCount = state.hyperspace?.transmissions?.length ?? 0;
     const fleetCount = state.fleet?.assets?.length ?? 0;

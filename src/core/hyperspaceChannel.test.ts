@@ -242,5 +242,85 @@ describe('Global Hyperspace Transmissions Channel (Real Data Only · SSH+MCP @ o
       );
     }
   });
+
+  it('synchronizes Moduł Ziemia (EARTH-MOD-01) and delivers Global Emergency Hyperspace Broadcasts across all carriers with automatic failover', async () => {
+    const { syncMitek1ManifestToState } = await import('./fleetSolarMap.ts');
+    const {
+      broadcastGlobalEmergencyHyperspace,
+      syncHyperspaceWithMitek1RealTelemetry,
+    } = await import('./hyperspaceChannel.ts');
+
+    const base = createInitialVmState('2026-12-07T15:00:00.000Z');
+    const withMitek1 = syncMitek1ManifestToState(
+      base,
+      {
+        ship_name: 'Mitek_1',
+        callsign: 'MITEK-1',
+        engine: 'Orbital_VLLM_Ultra_Cognition',
+        network: {
+          ssh_target: 'root@mitek-1.binary-hyperspace.internal:2222',
+          mcp_endpoint: 'ssh+mcp://mitek_1/orbital_vllm_ultra_cognition',
+        },
+      },
+      '2026-12-07T15:00:00.000Z'
+    );
+
+    const synced = syncHyperspaceWithMitek1RealTelemetry(withMitek1, '2026-12-07T15:01:00.000Z');
+    assert.equal(synced.hyperspace.earthModule?.deployed, true);
+    assert.equal(synced.hyperspace.earthModule?.relayCallsign, 'EARTH-MOD-01');
+    assert.equal(synced.hyperspace.earthModule?.status, 'ONLINE_SYNCED');
+    assert.ok(synced.hyperspace.transmissions.some((tx) => tx.callsign === 'EARTH-MOD-01'));
+
+    // Broadcast global SOS over ANY hyperspace carrier (auto_any) even when external MCP fails
+    const failingFetch: typeof fetch = async () => {
+      throw new Error('External MCP timeout');
+    };
+    const emgRes = await broadcastGlobalEmergencyHyperspace(
+      synced,
+      {
+        title: 'ALARM GLOBALNY · TEST MODUŁU ZIEMIA',
+        message: 'Pilny sygnał alarmowy przez wszystkie aktywne nośne hiperprzestrzeni.',
+        severity: 'distress',
+        preferredCarrier: 'auto_any',
+      },
+      {
+        mcpUrl: 'https://unreachable-mcp.example.com/mcp',
+        fetchImpl: failingFetch,
+        nowIso: '2026-12-07T15:02:00.000Z',
+      }
+    );
+    assert.equal(emgRes.ok, true);
+    if (!emgRes.ok) return;
+
+    assert.equal(emgRes.transmission.priority, 'distress');
+    assert.equal(emgRes.broadcast.carriersDelivered, 4);
+    assert.equal(emgRes.state.hyperspace.transmissions[0].id, emgRes.transmission.id);
+    assert.equal(emgRes.state.hyperspace.earthModule?.emergencyBroadcastsSent, 1);
+    assert.ok(
+      emgRes.state.lucyNotifications.items.some((n) => n.severity === 'critical' && n.title.includes('ALARM GLOBALNY'))
+    );
+    assert.ok(
+      emgRes.state.chatMessages.some((m) => m.content.includes('ALARM GLOBALNY'))
+    );
+
+    // Emergency Override also breaks through Air-Gap via Tachyon SOS / Earth Module failover
+    const locked = setLocalFleetLockdown(emgRes.state, true).state;
+    const blockedNoOverride = await broadcastGlobalEmergencyHyperspace(locked, {
+      message: 'Test bez obejścia',
+      emergencyOverride: false,
+    });
+    assert.equal(blockedNoOverride.ok, false);
+
+    const overrideOk = await broadcastGlobalEmergencyHyperspace(locked, {
+      message: 'SOS z awaryjnym obejściem Air-Gap',
+      preferredCarrier: 'tachyon_sos_beacon',
+      emergencyOverride: true,
+    });
+    assert.equal(overrideOk.ok, true);
+    if (overrideOk.ok) {
+      assert.ok(overrideOk.broadcast.carriersDelivered >= 1);
+      assert.equal(overrideOk.state.hyperspace.earthModule?.emergencyBroadcastsSent, 2);
+    }
+  });
 });
 

@@ -208,6 +208,56 @@ export interface HyperspaceTransmission {
   visibleToAi: true;
 }
 
+export type HyperspaceEmergencyCarrierId =
+  | 'auto_any'
+  | 'binary_mitek1'
+  | 'earth_module_relay'
+  | 'quantum_qmesh'
+  | 'tachyon_sos_beacon'
+  | 'external_mcp';
+
+export interface HyperspaceEmergencyCarrierAck {
+  carrierId: HyperspaceEmergencyCarrierId;
+  label: string;
+  frequencyThz: string;
+  route: string;
+  status: 'DELIVERED' | 'FALLBACK_USED' | 'SKIPPED';
+  latencyMs: number;
+  signalDb: number;
+  detail: string;
+}
+
+export interface HyperspaceEmergencyBroadcastRecord {
+  id: string;
+  ts: string;
+  transmissionId: string;
+  callsign: string;
+  title: string;
+  message: string;
+  severity: 'distress' | 'urgent';
+  targetScope: string;
+  requestedCarrier: HyperspaceEmergencyCarrierId;
+  primaryCarrierUsed: HyperspaceEmergencyCarrierId;
+  emergencyOverride: boolean;
+  carriersDelivered: number;
+  carriers: HyperspaceEmergencyCarrierAck[];
+}
+
+export interface EarthModuleState {
+  deployed: boolean;
+  moduleId: 'MODUL_ZIEMIA_V1';
+  name: 'Moduł Ziemia';
+  status: 'ONLINE_SYNCED' | 'DEGRADED' | 'AIRGAP_LOCAL';
+  orbitZone: string;
+  relayCallsign: 'EARTH-MOD-01';
+  emergencyChannelReady: boolean;
+  activeHyperspaceCarriers: number;
+  emergencyBroadcastsSent: number;
+  lastSyncedAt: string;
+  lastEmergencyBroadcastAt: string | null;
+  manifestPath: 'data/earth_module_manifest.json';
+}
+
 export interface HyperspaceChannelState {
   channelActive: boolean;
   stationOrigin: 'orbital_station';
@@ -221,6 +271,8 @@ export interface HyperspaceChannelState {
   rescueMissionsDispatched: number;
   lastScanAt: string | null;
   transmissions: HyperspaceTransmission[];
+  earthModule?: EarthModuleState;
+  emergencyBroadcasts?: HyperspaceEmergencyBroadcastRecord[];
 }
 
 export interface SubagentToolCallRecord {

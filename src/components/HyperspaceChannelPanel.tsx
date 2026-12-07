@@ -7,6 +7,7 @@ import {
   Cpu,
   Eye,
   GitBranch,
+  Globe,
   HardDrive,
   LifeBuoy,
   Link2,
@@ -19,11 +20,14 @@ import {
   Server,
   ShieldAlert,
   ShieldCheck,
+  Siren,
   Sparkles,
   Terminal,
 } from 'lucide-react';
 import { createInitialRaidMirrorState } from '../core/githubRaidMirror';
 import type {
+  HyperspaceEmergencyBroadcastRecord,
+  HyperspaceEmergencyCarrierId,
   HyperspacePriority,
   HyperspaceTransmission,
   VmNexusAttachMode,
@@ -46,6 +50,15 @@ interface HyperspaceChannelPanelProps {
     transmissionId: string,
     shipId?: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  onBroadcastEmergency?: (payload: {
+    title?: string;
+    message: string;
+    callsign?: string;
+    severity?: 'distress' | 'urgent';
+    targetScope?: string;
+    preferredCarrier?: HyperspaceEmergencyCarrierId;
+    emergencyOverride?: boolean;
+  }) => Promise<{ ok: boolean; broadcast?: HyperspaceEmergencyBroadcastRecord; error?: string }>;
   onPollLucyNotifications?: (scope?: 'next' | 'all') => Promise<{ ok: boolean; error?: string }>;
   onUpdateLucyNotificationsConfig?: (patch: {
     enabled?: boolean;
@@ -123,6 +136,7 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
   onScanHyperspace,
   onReplyHyperspace,
   onDispatchRescue,
+  onBroadcastEmergency,
   onPollLucyNotifications,
   onUpdateLucyNotificationsConfig,
   onSyncRaidMirror,
@@ -135,6 +149,8 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
 }) => {
   const channel = state.hyperspace;
   const hyperspaceNotifs = state.lucyNotifications;
+  const earthModule = channel.earthModule;
+  const latestEmergencyBroadcast = channel.emergencyBroadcasts?.[0] ?? null;
   const airGapActive = Boolean(state.localLockdown?.active);
   const externalBlocked = airGapActive || !state.doubleVpn.tunnelActive;
 
@@ -173,6 +189,11 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
   const [selectedShipId, setSelectedShipId] = useState<string>('');
   const [localError, setLocalError] = useState<string | null>(null);
   const [newVmMode, setNewVmMode] = useState<VmNexusAttachMode>('HYBRYDA SSH+MCP');
+  const [emergencyCarrier, setEmergencyCarrier] = useState<HyperspaceEmergencyCarrierId>('auto_any');
+  const [emergencySeverity, setEmergencySeverity] = useState<'distress' | 'urgent'>('distress');
+  const [emergencyScope, setEmergencyScope] = useState('Cały Układ + Moduł Ziemia (ALL-BANDS)');
+  const [emergencyMessage, setEmergencyMessage] = useState('');
+  const [emergencyOverride, setEmergencyOverride] = useState(true);
   const dialogueFeedRef = useRef<HTMLDivElement | null>(null);
 
   const transmissions = channel.transmissions;
@@ -232,6 +253,32 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
     setLocalError(null);
     const res = await onDispatchRescue(selectedTx.id, selectedShipId || undefined);
     if (!res.ok && res.error) {
+      setLocalError(res.error);
+    }
+  };
+
+  const handleBroadcastEmergency = async (e?: React.FormEvent, presetMsg?: string) => {
+    if (e) e.preventDefault();
+    if (!onBroadcastEmergency) return;
+    const text = (presetMsg ?? emergencyMessage).trim();
+    if (!text) {
+      setLocalError('Wpisz treść globalnej transmisji alarmowej przed nadaniem.');
+      return;
+    }
+    setLocalError(null);
+    const res = await onBroadcastEmergency({
+      message: text,
+      severity: emergencySeverity,
+      targetScope: emergencyScope,
+      preferredCarrier: emergencyCarrier,
+      emergencyOverride,
+    });
+    if (res.ok) {
+      if (!presetMsg) setEmergencyMessage('');
+      if (res.broadcast?.transmissionId) {
+        setSelectedId(res.broadcast.transmissionId);
+      }
+    } else if (res.error) {
       setLocalError(res.error);
     }
   };
@@ -590,6 +637,188 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
           <span>{localError}</span>
         </div>
       )}
+
+      {/* Moduł Ziemia (EARTH-MOD-01) & Global Emergency Hyperspace Transmitter (Any Hyperspace Carrier) */}
+      <div
+        data-testid="earth-module-emergency-panel"
+        className="border border-rose-500/45 bg-[#0c0d16] p-4 space-y-3.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-sky-500/15 text-sky-300 border border-sky-400/50 font-semibold">
+                <Globe className="w-3.5 h-3.5" />
+                MODUŁ ZIEMIA · {earthModule?.relayCallsign ?? 'EARTH-MOD-01'} ({earthModule?.status ?? 'ONLINE_SYNCED'})
+              </span>
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-rose-500/15 text-rose-300 border border-rose-500/50 font-semibold">
+                <Siren className="w-3.5 h-3.5" />
+                GLOBALNE TRANSMISJE ALARMOWE · HIPERPRZESTRZEŃ DOWOLNA (AUTO-FAILOVER)
+              </span>
+            </div>
+            <p className="text-xs font-mono text-slate-400">
+              Strefa:{' '}
+              <span className="text-slate-200">
+                {earthModule?.orbitZone ?? 'Orbita Ziemi LEO/GEO · Korytarz Ziemia–Księżyc (1.00 AU)'}
+              </span>{' '}
+              · Aktywne nośne:{' '}
+              <span className="text-emerald-300 font-semibold">
+                {earthModule?.activeHyperspaceCarriers ?? 4}/4
+              </span>{' '}
+              · Nadane alarmy:{' '}
+              <span className="text-rose-300 font-semibold tabular-nums">
+                {earthModule?.emergencyBroadcastsSent ?? 0}
+              </span>{' '}
+              · Manifest: <code className="text-sky-300">data/earth_module_manifest.json</code>
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+            <button
+              type="button"
+              data-testid="emergency-preset-sos-btn"
+              disabled={hyperspaceBusy || !onBroadcastEmergency}
+              onClick={() =>
+                void handleBroadcastEmergency(
+                  undefined,
+                  'ALARM GLOBALNY SOS · Moduł Ziemia (EARTH-MOD-01): wymuszam pełną gotowość bojową i łączność alarmową przez każdą dostępną hiperprzestrzeń (Mitek_1 + Lucy_01..10000).'
+                )
+              }
+              className="px-2.5 py-1.5 border border-rose-500/50 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
+            >
+              Szybki test SOS (ALL-BANDS)
+            </button>
+          </div>
+        </div>
+
+        <form
+          data-testid="emergency-broadcast-form"
+          onSubmit={(e) => void handleBroadcastEmergency(e)}
+          className="space-y-2.5"
+        >
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            <label className="space-y-1 text-[11px] font-mono text-slate-400">
+              <span>Nośna hiperprzestrzeni (dowolna)</span>
+              <select
+                data-testid="emergency-carrier-select"
+                value={emergencyCarrier}
+                onChange={(e) => setEmergencyCarrier(e.target.value as HyperspaceEmergencyCarrierId)}
+                className="w-full bg-[#070a11] border border-slate-700 text-xs font-mono text-slate-100 px-2.5 py-2 focus:outline-none focus:border-rose-400"
+              >
+                <option value="auto_any">Dowolna dostępna hiperprzestrzeń (AUTO-FAILOVER · 4 nośne)</option>
+                <option value="binary_mitek1">Binarna Hiperprzestrzeń · Mitek_1 (842.60 THz)</option>
+                <option value="earth_module_relay">Moduł Ziemia · Przekaźnik LEO/GEO (912.80 THz)</option>
+                <option value="quantum_qmesh">Podprzestrzeń Kwantowa Q-Mesh · Lucy_01..10000 (768.25 THz)</option>
+                <option value="tachyon_sos_beacon">Awaryjny Beacon Tachionowy SOS (1024.00 THz)</option>
+              </select>
+            </label>
+
+            <label className="space-y-1 text-[11px] font-mono text-slate-400">
+              <span>Zasięg transmisji globalnej</span>
+              <select
+                data-testid="emergency-scope-select"
+                value={emergencyScope}
+                onChange={(e) => setEmergencyScope(e.target.value)}
+                className="w-full bg-[#070a11] border border-slate-700 text-xs font-mono text-slate-100 px-2.5 py-2 focus:outline-none focus:border-rose-400"
+              >
+                <option value="Cały Układ + Moduł Ziemia (ALL-BANDS)">Cały Układ + Moduł Ziemia (ALL-BANDS)</option>
+                <option value="Orbita Ziemi LEO/GEO + Korytarz L1/L2">Orbita Ziemi LEO/GEO + Korytarz L1/L2</option>
+                <option value="Cała Flota Lucy_01..10000 + Statek Mitek_1">Cała Flota Lucy_01..10000 + Statek Mitek_1</option>
+              </select>
+            </label>
+
+            <div className="space-y-1 text-[11px] font-mono text-slate-400">
+              <span>Priorytet i obejście awaryjne</span>
+              <div className="flex items-center gap-2">
+                <select
+                  data-testid="emergency-severity-select"
+                  value={emergencySeverity}
+                  onChange={(e) => setEmergencySeverity(e.target.value as 'distress' | 'urgent')}
+                  className="bg-[#070a11] border border-slate-700 text-xs font-mono text-slate-100 px-2.5 py-2 focus:outline-none focus:border-rose-400"
+                >
+                  <option value="distress">SOS / MAYDAY</option>
+                  <option value="urgent">PILNE GLOBALNE</option>
+                </select>
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    data-testid="emergency-override-checkbox"
+                    checked={emergencyOverride}
+                    onChange={(e) => setEmergencyOverride(e.target.checked)}
+                    className="accent-rose-500 w-3.5 h-3.5"
+                  />
+                  Emergency Override
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+            <input
+              type="text"
+              data-testid="emergency-message-input"
+              value={emergencyMessage}
+              onChange={(e) => setEmergencyMessage(e.target.value)}
+              placeholder="Wpisz globalny komunikat alarmowy SOS do nadania przez dowolną aktywną hiperprzestrzeń..."
+              className="flex-1 bg-[#070a11] border border-rose-500/40 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-rose-400"
+            />
+            <button
+              type="submit"
+              data-testid="emergency-broadcast-submit-btn"
+              disabled={hyperspaceBusy || !onBroadcastEmergency || !emergencyMessage.trim()}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-mono font-semibold bg-rose-600 text-white hover:bg-rose-500 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Siren className="w-4 h-4" />
+              {hyperspaceBusy ? 'Nadawanie SOS...' : 'Nadaj alarm globalny hiperprzestrzenią'}
+            </button>
+          </div>
+        </form>
+
+        {latestEmergencyBroadcast && (
+          <div
+            data-testid="emergency-carrier-ack-grid"
+            className="border-t border-slate-800 pt-3 space-y-2"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+              <span className="text-emerald-300 font-semibold">
+                OSTATNI ALARM GLOBALNY ({latestEmergencyBroadcast.callsign}): DOSTARCZONO przez{' '}
+                {latestEmergencyBroadcast.carriersDelivered} nośne hiperprzestrzeni
+              </span>
+              <span className="text-slate-500 tabular-nums">
+                {formatTime(latestEmergencyBroadcast.ts)} · {latestEmergencyBroadcast.targetScope}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2">
+              {latestEmergencyBroadcast.carriers.map((carrier) => (
+                <div
+                  key={`${latestEmergencyBroadcast.id}-${carrier.carrierId}`}
+                  data-testid="emergency-carrier-ack-card"
+                  className={`border px-2.5 py-2 text-[11px] font-mono space-y-1 ${
+                    carrier.status === 'SKIPPED'
+                      ? 'border-slate-800 bg-[#080b12] text-slate-500'
+                      : 'border-emerald-500/40 bg-emerald-950/15 text-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-semibold text-slate-100 truncate">{carrier.label}</span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 shrink-0 ${
+                        carrier.status === 'SKIPPED'
+                          ? 'bg-slate-800 text-slate-400'
+                          : 'bg-emerald-500/20 text-emerald-300'
+                      }`}
+                    >
+                      {carrier.status}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-cyan-300 tabular-nums">
+                    {carrier.frequencyThz} · {carrier.latencyMs} ms · {carrier.signalDb} dB
+                  </div>
+                  <div className="text-[10px] text-slate-400 line-clamp-2">{carrier.detail}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* Live Hyperspace Notifications Inbox (Mitek_1 <-> Lucy_01 SSH+MCP) */}
       <div
