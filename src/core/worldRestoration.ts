@@ -215,7 +215,7 @@ function attachWorldRestorationToState(
         id: `log-wr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
         ts: nowIso,
         level: 'info' as const,
-        category: 'system' as const,
+        category: 'sync' as const,
         message: logText,
       },
       ...state.eventLog,
@@ -289,11 +289,12 @@ export function updateWorldRestorationInitiative(
     return { ok: false, error: `Nie znaleziono inicjatywy o identyfikatorze "${initiativeId}".` };
   }
 
-  let auditAction: WorldRestorationAuditEntry['action'] = 'activate';
+  const auditAction: WorldRestorationAuditEntry['action'] =
+    action === 'boost' ? 'boost' : target.status === 'STANDBY' ? 'activate' : 'pause';
+
   const nextInitiatives: WorldRestorationInitiative[] = current.initiatives.map((item) => {
     if (item.id !== initiativeId) return item;
     if (action === 'boost') {
-      auditAction = 'boost';
       return {
         ...item,
         status: 'BOOSTED',
@@ -303,7 +304,6 @@ export function updateWorldRestorationInitiative(
       };
     }
     if (item.status === 'STANDBY') {
-      auditAction = 'activate';
       return {
         ...item,
         status: 'ACTIVE_STEALTH',
@@ -312,7 +312,6 @@ export function updateWorldRestorationInitiative(
         lastPulseAt: nowIso,
       };
     }
-    auditAction = 'pause';
     return {
       ...item,
       status: 'STANDBY',
