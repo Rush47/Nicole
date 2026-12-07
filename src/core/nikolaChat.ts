@@ -409,7 +409,18 @@ function executeRootOrchestrationDirective(
       working = epUpgrade.state;
     }
 
-    // Enforce optimal FP8 vLLM models & failover readiness
+    // Preserve active primary engine (e.g. Orbital_VLLM_Ultra_Cognition) & ensure failover readiness
+    const activePrimaryModel =
+      working.vllmHybrid.primary.vllmModel &&
+      working.vllmHybrid.primary.vllmModel !== 'rozlaczono'
+        ? working.vllmHybrid.primary.vllmModel
+        : OPTIMAL_PRIMARY_VLLM_MODEL;
+    const activeFallbackModel =
+      working.vllmHybrid.fallback.vllmModel &&
+      working.vllmHybrid.fallback.vllmModel !== 'rozlaczono'
+        ? working.vllmHybrid.fallback.vllmModel
+        : OPTIMAL_FALLBACK_VLLM_MODEL;
+
     working = {
       ...working,
       vllmHybrid: {
@@ -417,11 +428,11 @@ function executeRootOrchestrationDirective(
         autoFailover: true,
         primary: {
           ...working.vllmHybrid.primary,
-          vllmModel: OPTIMAL_PRIMARY_VLLM_MODEL,
+          vllmModel: activePrimaryModel,
         },
         fallback: {
           ...working.vllmHybrid.fallback,
-          vllmModel: OPTIMAL_FALLBACK_VLLM_MODEL,
+          vllmModel: activeFallbackModel,
         },
       },
     };
@@ -443,7 +454,7 @@ function executeRootOrchestrationDirective(
     });
     lines.push({
       stream: 'stdout',
-      text: `[ETAP 2/2 · Infrastruktura] Hybryda vLLM SSH+MCP zweryfikowana: orbital_station (${OPTIMAL_PRIMARY_VLLM_MODEL}) -> fallback Lucy_01 (${OPTIMAL_FALLBACK_VLLM_MODEL}), auto-failover=ON.`,
+      text: `[ETAP 2/2 · Infrastruktura] Hybryda vLLM SSH+MCP zweryfikowana: orbital_station (${activePrimaryModel}) -> fallback Lucy_01 (${activeFallbackModel}), auto-failover=ON.`,
     });
     lines.push({
       stream: 'stdout',

@@ -348,6 +348,7 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
   onRestoreDoubleVpn,
   onTriggerProactive,
   onUnlockSystem,
+  onUpdateVllmHybrid,
 }) => {
   const [inputText, setInputText] = useState('');
   const [runAsRoot, setRunAsRoot] = useState(false);
@@ -857,12 +858,12 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
                     primary: { vllmModel: e.target.value, enabled: true, health: 'ONLINE' },
                   });
                 }}
-                className="bg-transparent text-xs font-mono text-cyan-200 focus:outline-none cursor-pointer max-w-[230px]"
+                className="bg-transparent text-xs font-mono text-cyan-200 focus:outline-none cursor-pointer max-w-[320px]"
               >
                 {VLLM_MODEL_CATALOG.map((m) => (
                   <option key={m.id} value={m.id} className="bg-[#0b1019] text-slate-100">
                     {m.id === 'Orbital_VLLM_Ultra_Cognition'
-                      ? 'Orbital_VLLM_Ultra_Cognition (orbital_station · v.3.0.0-PRO)'
+                      ? 'Orbital_VLLM_Ultra_Cognition · orbital_station'
                       : m.id}
                   </option>
                 ))}
