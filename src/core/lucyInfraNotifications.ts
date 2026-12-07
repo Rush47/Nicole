@@ -1,4 +1,5 @@
 import type {
+  InfraReportCategory,
   LucyInfraNotification,
   LucyInfraNotificationsState,
   LucyInfraSeverity,
@@ -38,12 +39,44 @@ const VALID_SEVERITIES = new Set<LucyInfraSeverity>(['info', 'warn', 'critical']
 
 export interface LucyNotificationInput {
   subsystem: LucyInfraSubsystem;
+  reportCategory?: InfraReportCategory;
   severity: LucyInfraSeverity;
   title: string;
   summary: string;
   metricsSnapshot?: string;
   mcpTool?: string;
   postToChat?: boolean;
+}
+
+export const INFRA_REPORT_CATEGORY_META: Record<
+  InfraReportCategory,
+  { label: string; shortLabel: string }
+> = {
+  attack_defense: { label: 'Ataki i Obrona Cybernetyczna', shortLabel: 'ATAK / OBRONA' },
+  mission: { label: 'Misje Floty i Modułu Ziemia', shortLabel: 'MISJA' },
+  research: { label: 'Badania i Archiwa Naukowe', shortLabel: 'BADANIA' },
+  transmission: { label: 'Transmisje Hiperprzestrzenne', shortLabel: 'TRANSMISJA' },
+  critical_ops: { label: 'Kluczowy Raport Infrastruktury', shortLabel: 'INFRA / ALERT' },
+};
+
+export function inferReportCategoryFromSubsystem(
+  subsystem: LucyInfraSubsystem,
+  title = ''
+): InfraReportCategory {
+  const lower = title.toLowerCase();
+  if (lower.includes('atak') || lower.includes('obron') || lower.includes('intr') || lower.includes('firewall') || lower.includes('qvault') || subsystem === 'double_vpn' || subsystem === 'hull_shields') {
+    return 'attack_defense';
+  }
+  if (lower.includes('misj') || lower.includes('patrol') || lower.includes('cienia dobra') || subsystem === 'propulsion' || subsystem === 'fleet_mesh') {
+    return 'mission';
+  }
+  if (lower.includes('badan') || lower.includes('aleksandryj') || lower.includes('kwantyzacj') || lower.includes('spektr') || subsystem === 'sensors') {
+    return 'research';
+  }
+  if (lower.includes('transmisj') || lower.includes('sos') || lower.includes('hiperprzestrze') || subsystem === 'orbital_relay') {
+    return 'transmission';
+  }
+  return 'critical_ops';
 }
 
 function makeNotifId(prefix = 'lucy-ntf'): string {
@@ -65,13 +98,15 @@ export function createChatMessageFromLucyNotification(
   notif: LucyInfraNotification
 ): NikolaChatMessage {
   const msgId = notif.chatMessageId || `chat-${notif.id}`;
+  const category = notif.reportCategory ?? inferReportCategoryFromSubsystem(notif.subsystem, notif.title);
+  const catLabel = INFRA_REPORT_CATEGORY_META[category].shortLabel;
   return {
     id: msgId,
     role: 'system',
-    senderName: `Flagowiec Lucy_01 · ${notif.subsystemLabel}`,
+    senderName: `Raport Infrastruktury · ${catLabel}`,
     avatarKey: 'avatar_lucy_ship',
     ts: notif.ts,
-    content: `${notif.title}\n${notif.summary}`,
+    content: `**${notif.title}**\n\n${notif.summary}`,
     attachments: [],
     widgets: [],
     notificationMeta: {
@@ -79,6 +114,7 @@ export function createChatMessageFromLucyNotification(
       flagship: 'Lucy_01',
       subsystem: notif.subsystem,
       subsystemLabel: notif.subsystemLabel,
+      reportCategory: category,
       severity: notif.severity,
       title: notif.title,
       metricsSnapshot: notif.metricsSnapshot,
@@ -154,12 +190,15 @@ export function ingestLucyInfraNotification(
   const chatMessageId = shouldPost ? `chat-${id}` : undefined;
   const sshRoute = buildSshRoute(state);
   const mcpEndpoint = buildMcpEndpoint(state);
+  const resolvedCategory =
+    input.reportCategory ?? inferReportCategoryFromSubsystem(input.subsystem, title);
   const notification: LucyInfraNotification = {
     id,
     ts: nowIso,
     flagship: 'Lucy_01',
     subsystem: input.subsystem,
     subsystemLabel: LUCY_SUBSYSTEM_LABELS[input.subsystem],
+    reportCategory: resolvedCategory,
     severity: input.severity,
     title,
     summary,
@@ -265,35 +304,89 @@ export async function pollLucyFlagshipInfrastructure(
     const vpnLatency = state.doubleVpn.hop1.latencyMs + state.doubleVpn.hop2.latencyMs;
     const txCount = state.hyperspace?.transmissions?.length ?? 0;
     const fleetCount = state.fleet?.assets?.length ?? 0;
+    const blockedCount = state.doubleVpn.blockedAttemptsCount ?? 0;
+    const emergencySent = state.hyperspace?.earthModule?.emergencyBroadcastsSent ?? 0;
+    const rescueCount = state.hyperspace?.rescueMissionsDispatched ?? 0;
+    const wr = state.hyperspace?.earthModule?.worldRestoration;
+    const alex = state.alexandriaArchive;
+    const vault = state.cryptoVault;
+    const aegis = state.emergencyAiContinuity;
 
-    const liveBatch: LucyNotificationInput[] = [
+    const catalog: LucyNotificationInput[] = [
+      {
+        subsystem: 'double_vpn',
+        reportCategory: 'attack_defense',
+        severity: !state.doubleVpn.tunnelActive || blockedCount > 0 ? 'warn' : 'info',
+        title:
+          blockedCount > 0
+            ? `[ATAK / OBRONA] Tarcza Double VPN i nftables zablokowała ${blockedCount} nieautoryzowanych prób dostępu`
+            : `[ATAK / OBRONA] Perimetr Double VPN + Skarbiec QVAULT-2.0 — 0 naruszeń`,
+        summary: `Obrona aktywna: Double VPN (${state.doubleVpn.hop1.endpoint} → ${state.doubleVpn.hop2.endpoint}, ${vpnLatency} ms), zablokowanych prób: ${blockedCount}. Skarbiec AEAD: ${vault?.encrypted ? `ZASZYFROWANY (${vault.encryptedFilesCount} plików, AES-256-GCM + ChaCha20-Poly1305)` : 'oczekuje na szyfrowanie'}. Drugie AI AEGIS-2: ${aegis?.status ?? 'STANDBY_ARMED'} (AUDITED_BREAK_GLASS_ONLY).`,
+        metricsSnapshot: `Blokady: ${blockedCount} · VPN ${vpnLatency} ms · AEAD ${vault?.encrypted ? '100%' : 'STANDBY'}`,
+        mcpTool: 'mcp.security.perimeter.defense_report',
+        postToChat: current.autoPostToChat,
+      },
+      {
+        subsystem: 'fleet_mesh',
+        reportCategory: 'mission',
+        severity: 'info',
+        title: `[MISJE] Flota Mitek_1 + Lucy_01..10000 (${fleetCount} jedn.) & Protokół Cienia Dobra (${wr?.activeCount ?? 0} inicjatyw)`,
+        summary: `Aktywne misje operacyjne: ${fleetCount} zsynchronizowanych jednostek w Układzie Słonecznym, wysłanych misji ratunkowych SOS: ${rescueCount}. Moduł Ziemia (Protokół Cienia Dobra — 100% legalny, z ukrycia): ${wr?.activeCount ?? 0} aktywnych operacji, Indeks Wpływu ${wr?.globalImpactScore ?? 0}/100.`,
+        metricsSnapshot: `Flota: ${fleetCount} · Misje SOS: ${rescueCount} · Wpływ Ziemi: ${wr?.globalImpactScore ?? 0}/100`,
+        mcpTool: 'mcp.fleet.missions.status_brief',
+        postToChat: current.autoPostToChat,
+      },
+      {
+        subsystem: 'sensors',
+        reportCategory: 'research',
+        severity: 'info',
+        title: `[BADANIA] Archiwum Biblioteki Aleksandryjskiej & Kwantyzacja Sygnału Adaptive FP8-E4M3`,
+        summary: `Dział badawczy: ${alex?.downloaded ? `skatalogowano ${alex.documents.length} udokumentowanych dzieł szkoły aleksandryjskiej (${alex.totalScrollsIndexed} zwojów, manifest ${alex.manifestPath})` : 'tunel symulacji Aleksandrii gotowy do pobrania'}. Silnik ${activeEngine}: aktywna kwantyzacja FP8-E4M3 (SQNR > 48 dB) i tryb adaptacyjny RHYTHM_FLOW_V1.`,
+        metricsSnapshot: `Aleksandria: ${alex?.downloaded ? `${alex.documents.length} dzieł` : 'READY'} · FP8-E4M3 · RHYTHM_V1`,
+        mcpTool: 'mcp.research.alexandria_quantization',
+        postToChat: current.autoPostToChat,
+      },
       {
         subsystem: 'orbital_relay',
-        severity: 'info',
-        title: `Raport hiperprzestrzeni Mitek_1 ↔ Lucy_01 (${activeEngine})`,
-        summary: `Kanał Binarnej Hiperprzestrzeni aktywny (${txCount} pasm RX, ${fleetCount} jednostek floty). Host ${state.endpoint.stationName}/${state.endpoint.vmName}: CPU ${m.cpuPercent.toFixed(1)}% (${r.allocatedVcpu}/${r.hostTotalVcpu} vCPU), RAM ${m.memUsedGb.toFixed(1)}/${m.memTotalGb.toFixed(1)} GiB, RAID-1 [UU] ${raidSync}% (SHA-256: ${raidHash}).`,
-        metricsSnapshot: `CPU ${m.cpuPercent.toFixed(1)}% · RAM ${m.memUsedGb.toFixed(1)}/${m.memTotalGb.toFixed(1)} GiB · VPN ${vpnLatency} ms`,
-        mcpTool: 'mcp.orbital.hyperspace.notify_sync',
+        reportCategory: 'transmission',
+        severity: emergencySent > 0 ? 'warn' : 'info',
+        title: `[TRANSMISJE] Binarna Hiperprzestrzeń (${txCount} pasm RX) · Moduł Ziemia EARTH-MOD-01 (${emergencySent} alarmów SOS)`,
+        summary: `Przekaźnik orbital_station ↔ Mitek_1 ↔ Moduł Ziemia: kanał ${state.hyperspace.channelActive ? 'AKTYWNY' : 'WSTRZYMANY'}, odebrano ${txCount} pasm hiperprzestrzennych, nadano ${emergencySent} globalnych transmisji alarmowych ALL-BANDS (${state.hyperspace.earthModule?.activeHyperspaceCarriers ?? 4}/4 aktywnych nośnych).`,
+        metricsSnapshot: `Pasma RX: ${txCount} · SOS: ${emergencySent} · Nośne: ${state.hyperspace.earthModule?.activeHyperspaceCarriers ?? 4}/4`,
+        mcpTool: 'mcp.orbital.hyperspace.tx_report',
+        postToChat: current.autoPostToChat,
+      },
+      {
+        subsystem: 'vllm_cluster',
+        reportCategory: 'critical_ops',
+        severity: m.cpuPercent >= 85 || raidSync < 100 ? 'critical' : 'info',
+        title: `[INFRASTRUKTURA] Klaster ${activeEngine} + AEGIS-2 + RAID-1 Mitek_1 [UU] ${raidSync}%`,
+        summary: `Stan krytyczny węzłów: host ${state.endpoint.stationName}/${state.endpoint.vmName} (CPU ${m.cpuPercent.toFixed(1)}%, ${r.allocatedVcpu}/${r.hostTotalVcpu} vCPU, RAM ${m.memUsedGb.toFixed(1)}/${m.memTotalGb.toFixed(1)} GiB), RAID-1 [UU] ${raidSync}% (SHA-256: ${raidHash}), KERNEL /root ODBLOKOWANY (${state.kernelRoot?.executedCount ?? 0} wykonań), AEGIS-2: ${aegis?.status ?? 'STANDBY_ARMED'}.`,
+        metricsSnapshot: `CPU ${m.cpuPercent.toFixed(1)}% · RAM ${m.memUsedGb.toFixed(1)}/${m.memTotalGb.toFixed(1)} GiB · RAID-1 ${raidSync}%`,
+        mcpTool: 'mcp.cluster.critical_ops_brief',
         postToChat: current.autoPostToChat,
       },
     ];
 
-    if (scope === 'all') {
-      liveBatch.push({
-        subsystem: 'double_vpn',
-        severity: state.doubleVpn.tunnelActive ? 'info' : 'critical',
-        title: state.doubleVpn.tunnelActive
-          ? `Tunel Double VPN + RAID-1 Mitek_1 [UU] ${raidSync}% potwierdzony`
-          : 'ALERT: Przerwany tunel Double VPN na przekaźniku hiperprzestrzeni',
-        summary: `Hop 1 (${state.doubleVpn.hop1.endpoint}) → Hop 2 (${state.doubleVpn.hop2.endpoint}), opóźnienie łączne ${vpnLatency} ms, rewizja synchronizacji #${state.syncRevision}.`,
-        metricsSnapshot: `Double VPN ${vpnLatency} ms · RAID-1 ${raidSync}% · rev #${state.syncRevision}`,
-        mcpTool: 'mcp.lucy01.security.double_vpn',
-        postToChat: current.autoPostToChat,
-      });
-    }
+    const rotateIndex = current.totalReceived % catalog.length;
+    const liveBatch: LucyNotificationInput[] =
+      scope === 'all' ? catalog : [catalog[rotateIndex]];
+
+    const cleanedChatMessages =
+      scope === 'all'
+        ? state.chatMessages.filter((msg) => {
+            if (msg.role !== 'system' || !msg.notificationMeta) return true;
+            const titleLower = (msg.notificationMeta.title || '').toLowerCase();
+            // Remove old repetitive generic heartbeat spam & stale category duplicates when refreshing the full 5-category briefing
+            if (titleLower.includes('raport hiperprzestrzeni mitek_1')) return false;
+            if (msg.notificationMeta.reportCategory) return false;
+            return true;
+          })
+        : state.chatMessages;
 
     let nextState: VmTransmissionState = {
       ...state,
+      chatMessages: cleanedChatMessages,
       lucyNotifications: {
         ...current,
         liveSourceConfigured: true,

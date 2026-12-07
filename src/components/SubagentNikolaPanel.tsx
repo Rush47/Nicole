@@ -93,6 +93,9 @@ const QUICK_COMMANDS: Array<{ label: string; command: string; mode: 'auto' | 'di
   { label: 'search Moduł Ziemia', command: 'search Moduł Ziemia', mode: 'direct' },
   { label: 'sync_system', command: 'sync_system', mode: 'direct' },
   { label: 'napraw świat', command: 'napraw świat', mode: 'direct' },
+  { label: 'alexandria', command: 'alexandria', mode: 'direct' },
+  { label: 'zaszyfruj', command: 'zaszyfruj', mode: 'direct' },
+  { label: 'procedury awaryjne', command: 'procedury awaryjne', mode: 'direct' },
   { label: 'list_endpoints', command: 'list_endpoints', mode: 'direct' },
   { label: 'status', command: 'status', mode: 'direct' },
 ];

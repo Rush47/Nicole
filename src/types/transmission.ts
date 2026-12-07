@@ -113,6 +113,61 @@ export type ChatRichWidget =
       kind: 'actions';
       title: string;
       actions: ChatActionItem[];
+    }
+  | {
+      id: string;
+      kind: 'interactive-tabs';
+      title: string;
+      subtitle?: string;
+      tabs: Array<{
+        id: string;
+        label: string;
+        badge?: string;
+        body: string;
+        highlights?: string[];
+      }>;
+    }
+  | {
+      id: string;
+      kind: 'interactive-poll';
+      title: string;
+      question: string;
+      options: Array<{
+        id: string;
+        label: string;
+        votes: number;
+        followUpPrompt?: string;
+      }>;
+    }
+  | {
+      id: string;
+      kind: 'interactive-checklist';
+      title: string;
+      subtitle?: string;
+      items: Array<{
+        id: string;
+        label: string;
+        detail?: string;
+        checked: boolean;
+      }>;
+    }
+  | {
+      id: string;
+      kind: 'archive-reader';
+      title: string;
+      subtitle: string;
+      provenanceNotice: string;
+      documents: Array<{
+        id: string;
+        catalogCode: string;
+        title: string;
+        author: string;
+        era: string;
+        category: string;
+        historicalStatus: string;
+        excerpt: string;
+        summary: string;
+      }>;
     };
 
 export type LucyInfraSubsystem =
@@ -127,12 +182,20 @@ export type LucyInfraSubsystem =
 
 export type LucyInfraSeverity = 'info' | 'warn' | 'critical';
 
+export type InfraReportCategory =
+  | 'attack_defense'
+  | 'mission'
+  | 'research'
+  | 'transmission'
+  | 'critical_ops';
+
 export interface LucyInfraNotification {
   id: string;
   ts: string;
   flagship: 'Lucy_01';
   subsystem: LucyInfraSubsystem;
   subsystemLabel: string;
+  reportCategory?: InfraReportCategory;
   severity: LucyInfraSeverity;
   title: string;
   summary: string;
@@ -383,10 +446,13 @@ export interface SubagentNikolaStatusPayload {
   recentExecutions: SubagentCommandExecutionRecord[];
 }
 
+export type ChatTargetAi = 'nikola' | 'aegis2' | 'dual';
+
 export interface NikolaChatMessage {
   id: string;
   role: ChatRole;
   senderName: string;
+  aiIdentity?: 'nikola' | 'aegis2';
   avatarKey: 'avatar_nikola' | 'avatar_operator' | 'avatar_lucy_ship';
   ts: string;
   content: string;
@@ -397,6 +463,7 @@ export interface NikolaChatMessage {
     flagship: 'Lucy_01';
     subsystem: LucyInfraSubsystem;
     subsystemLabel: string;
+    reportCategory?: InfraReportCategory;
     severity: LucyInfraSeverity;
     title: string;
     metricsSnapshot: string;
@@ -421,6 +488,7 @@ export interface ChatSendPayload {
   attachments?: ChatAttachment[];
   operatorName?: string;
   runAsRoot?: boolean;
+  targetAi?: ChatTargetAi;
 }
 
 export type FleetAssetKind = 'station' | 'ship' | 'probe' | 'relay';
@@ -969,6 +1037,82 @@ export interface GithubSyncState {
   history: GithubSyncHistoryEntry[];
 }
 
+export interface AlexandriaScrollRecord {
+  id: string;
+  catalogCode: string;
+  title: string;
+  author: string;
+  era: string;
+  category: 'astronomy' | 'mathematics' | 'engineering' | 'catalog' | 'geography' | 'philosophy';
+  historicalStatus: 'Zachowane w całości' | 'Zachowane we fragmentach / palimpseście' | 'Poświadczone historycznie (zaginione)';
+  scrollCount: number;
+  checksumSha256: string;
+  summary: string;
+  excerpt: string;
+}
+
+export interface AlexandriaArchiveState {
+  simulationLabel: 'Symulacja Sci-Fi Transmisji Czasoprzestrzennej · Zweryfikowana Rekonstrukcja Historyczna';
+  targetEpoch: string;
+  spacetimeCarrier: string;
+  downloaded: boolean;
+  lastTransmissionAt: string | null;
+  totalScrollsIndexed: number;
+  manifestPath: 'data/alexandria_archive_bundle.json';
+  transmissionLog: string[];
+  documents: AlexandriaScrollRecord[];
+}
+
+export interface CryptoVaultState {
+  encrypted: boolean;
+  algorithmSuite: 'AES-256-GCM + ChaCha20-Poly1305 (Dual AEAD) + HKDF-SHA-512 + HMAC-SHA-512';
+  postQuantumReadiness: 'ML-KEM-1024 / Kyber-1024 Hybrid Envelope Metadata';
+  keySource: 'SERVER_ENV_OR_EPHEMERAL_CSPRNG';
+  vaultFilePath: 'data/encrypted_vault/project_infrastructure.qvault.enc';
+  manifestFilePath: 'data/encrypted_vault/vault_manifest.json';
+  encryptedFilesCount: number;
+  ciphertextBytes: number;
+  merkleRootSha512: string;
+  envelopeTagSha256: string;
+  lastEncryptedAt: string | null;
+  lastVerifiedAt: string | null;
+  integrityVerified: boolean;
+  coveredScopes: string[];
+}
+
+export interface EmergencyAiContinuityState {
+  protocolId: 'AEGIS_2_BREAK_GLASS_V1';
+  secondaryAiName: 'AEGIS-2 (Continuity AI)';
+  sourceModel: string;
+  sourceStation: 'orbital_station';
+  status: 'STANDBY_ARMED' | 'DRILL_VERIFIED' | 'ACTIVE_FAILOVER';
+  securityPolicy: 'AUDITED_BREAK_GLASS_ONLY · ZERO_HIDDEN_BACKDOORS';
+  ownerApprovalRequired: true;
+  recoveryTiers: Array<{
+    tier: number;
+    node: string;
+    model: string;
+    role: string;
+    status: 'READY' | 'ACTIVE' | 'VERIFIED';
+    latencyTargetMs: number;
+  }>;
+  breakGlassChecklist: Array<{
+    id: string;
+    label: string;
+    verified: boolean;
+  }>;
+  integritySealSha512: string;
+  manifestPath: 'data/emergency_ai_continuity.json';
+  lastPreparedAt: string | null;
+  lastDrillAt: string | null;
+  auditLog: Array<{
+    id: string;
+    ts: string;
+    action: string;
+    summary: string;
+  }>;
+}
+
 export interface VmTransmissionState {
   schemaVersion: number;
   syncRevision: number;
@@ -985,6 +1129,9 @@ export interface VmTransmissionState {
   hyperspace: HyperspaceChannelState;
   raidMirror: RaidMirrorState;
   githubSync: GithubSyncState;
+  alexandriaArchive?: AlexandriaArchiveState;
+  cryptoVault?: CryptoVaultState;
+  emergencyAiContinuity?: EmergencyAiContinuityState;
   chatMessages: NikolaChatMessage[];
   metrics: VmLiveMetrics;
   telemetryHistory: TelemetrySample[];

@@ -113,9 +113,14 @@ describe('Lucy_01 Flagship Infrastructure SSH+MCP Notification Engine (Real Data
       nowIso: '2026-12-07T10:02:00.000Z',
     });
     assert.equal(polled.ok, true);
-    assert.equal(polled.added.length, 2);
+    assert.equal(polled.added.length, 5);
     assert.equal(polled.state.lucyNotifications.liveSourceConnected, true);
-    assert.ok(polled.added[0].title.includes('Orbital_VLLM_Ultra_Cognition'));
+    const categories = new Set(polled.added.map((a) => a.reportCategory));
+    assert.deepEqual(
+      categories,
+      new Set(['attack_defense', 'mission', 'research', 'transmission', 'critical_ops'])
+    );
+    assert.ok(polled.added.some((a) => a.title.includes('Orbital_VLLM_Ultra_Cognition')));
     assert.ok(
       polled.state.chatMessages.some((m) => m.notificationMeta?.notificationId === polled.added[0].id)
     );

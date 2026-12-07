@@ -70,8 +70,10 @@ import {
 } from './src/core/lucyInfraNotifications.ts';
 import {
   appendProactiveNikolaMessage,
+  buildChatWidgetShowcase,
   createInitialNikolaMessages,
   processNikolaChatMessage,
+  reprocessPendingRootMessages,
   type LiveLlmReplyGenerator,
 } from './src/core/nikolaChat.ts';
 import {
@@ -84,6 +86,19 @@ import {
   runNikolaProjectSubagent,
   runNikolaSubagentDirectCommand,
 } from './src/core/nikolaProjectSubagent.ts';
+import {
+  createInitialAlexandriaArchiveState,
+  executeAlexandriaSpacetimeDownload,
+} from './src/core/alexandriaArchive.ts';
+import {
+  createInitialEmergencyAiContinuityState,
+  runEmergencyAiContinuityAction,
+} from './src/core/emergencyAiContinuity.ts';
+import {
+  createInitialCryptoVaultState,
+  encryptWorkspaceVaultOnDisk,
+  verifyWorkspaceVaultOnDisk,
+} from './src/core/quantumCryptoVault.ts';
 import { executeRealKernelRootCommand } from './src/core/kernelRootExecutor.ts';
 import { readRealHostTelemetry } from './src/core/realHostTelemetry.ts';
 import {
@@ -1149,6 +1164,47 @@ function schedulePersist(): void {
   }, 400);
 }
 
+// Server-side-only 256-bit master key for Dual AEAD Crypto Vault (never exposed to client)
+const VAULT_MASTER_SECRET: Buffer = process.env.VAULT_MASTER_KEY?.trim()
+  ? crypto.createHash('sha256').update(process.env.VAULT_MASTER_KEY.trim()).digest()
+  : crypto.randomBytes(32);
+
+if (!vmState.alexandriaArchive) {
+  vmState = { ...vmState, alexandriaArchive: createInitialAlexandriaArchiveState() };
+  needsInitialPersist = true;
+}
+if (!vmState.cryptoVault) {
+  vmState = { ...vmState, cryptoVault: createInitialCryptoVaultState() };
+  needsInitialPersist = true;
+}
+if (!vmState.emergencyAiContinuity) {
+  vmState = { ...vmState, emergencyAiContinuity: createInitialEmergencyAiContinuityState() };
+  needsInitialPersist = true;
+}
+
+function persistAuxiliaryInfrastructureBundles(state: VmTransmissionState): void {
+  try {
+    const dataDir = path.resolve(process.cwd(), 'data');
+    fs.mkdirSync(dataDir, { recursive: true });
+    if (state.alexandriaArchive?.downloaded) {
+      fs.writeFileSync(
+        path.join(dataDir, 'alexandria_archive_bundle.json'),
+        JSON.stringify(state.alexandriaArchive, null, 2),
+        'utf8'
+      );
+    }
+    if (state.emergencyAiContinuity) {
+      fs.writeFileSync(
+        path.join(dataDir, 'emergency_ai_continuity.json'),
+        JSON.stringify(state.emergencyAiContinuity, null, 2),
+        'utf8'
+      );
+    }
+  } catch {
+    // non-fatal disk mirror
+  }
+}
+
 if (needsInitialPersist) {
   schedulePersist();
 }
@@ -1641,9 +1697,53 @@ async function startServer(): Promise<void> {
       return;
     }
     vmState = result.state;
+    if (result.needsVaultEncrypt) {
+      const enc = encryptWorkspaceVaultOnDisk(process.cwd(), vmState, VAULT_MASTER_SECRET);
+      vmState = enc.state;
+    }
+    persistAuxiliaryInfrastructureBundles(vmState);
     schedulePersist();
     broadcastWs({ type: 'vm:state', state: vmState });
     res.json({ ok: true, state: vmState, reply: result.replyMessage });
+  });
+
+  app.post('/api/chat/reprocess-root', async (_req, res) => {
+    const nowIso = new Date().toISOString();
+    const reprocessed = await reprocessPendingRootMessages(vmState, {
+      kernelExecutor: serverKernelExecutor,
+      nowIso,
+    });
+    vmState = reprocessed.state;
+    if (reprocessed.needsVaultEncrypt) {
+      const enc = encryptWorkspaceVaultOnDisk(process.cwd(), vmState, VAULT_MASTER_SECRET, nowIso);
+      vmState = enc.state;
+    }
+    persistAuxiliaryInfrastructureBundles(vmState);
+    schedulePersist();
+    broadcastWs({ type: 'vm:state', state: vmState });
+    res.json({
+      ok: true,
+      processedCount: reprocessed.processedCount,
+      commands: reprocessed.commands,
+      state: vmState,
+    });
+  });
+
+  app.post('/api/chat/widget-showcase', (req, res) => {
+    const rawKind = typeof req.body?.kind === 'string' ? req.body.kind : 'tabs';
+    const kind =
+      rawKind === 'poll' ||
+      rawKind === 'checklist' ||
+      rawKind === 'chart' ||
+      rawKind === 'alexandria'
+        ? rawKind
+        : 'tabs';
+    const built = buildChatWidgetShowcase(kind, vmState);
+    vmState = built.state;
+    persistAuxiliaryInfrastructureBundles(vmState);
+    schedulePersist();
+    broadcastWs({ type: 'vm:state', state: vmState });
+    res.json({ ok: true, message: built.message, state: vmState });
   });
 
   app.post('/api/chat/proactive', async (_req, res) => {
@@ -1767,6 +1867,37 @@ async function startServer(): Promise<void> {
         state: vmState,
       });
     };
+
+    // 0) Direct vault encryption shortcut in Subagent Nikola
+    if (/^(encrypt_vault|zaszyfruj|zaszyfruj\s+projekt|qvault)(\s+.*)?$/i.test(effectiveCommand)) {
+      const t0 = Date.now();
+      const enc = encryptWorkspaceVaultOnDisk(process.cwd(), vmState, VAULT_MASTER_SECRET, nowIso);
+      nextState = enc.state;
+      const durationMs = Math.max(1, Date.now() - t0);
+      execution = {
+        id: `subexec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        ts: nowIso,
+        command: effectiveCommand,
+        mode: 'direct-tool',
+        status: 'ok',
+        model: 'nikola-direct-tool-engine',
+        rounds: 1,
+        latencyMs: durationMs,
+        output: `Zaszyfrowano ${enc.vault.encryptedFilesCount} plików projektu i stan infrastruktury (${enc.vault.algorithmSuite})\n\`\`\`json\n${JSON.stringify(enc.vault, null, 2)}\n\`\`\``,
+        toolCalls: [
+          {
+            id: `direct-vault-${Date.now().toString(36)}`,
+            toolName: 'project_crypto_vault',
+            argsSummary: 'action="encrypt_dual_aead"',
+            status: 'ok',
+            durationMs,
+            outputPreview: `${enc.vault.encryptedFilesCount} plików · ${enc.vault.ciphertextBytes} B · Merkle ${enc.vault.merkleRootSha512.slice(0, 14)}…`,
+          },
+        ],
+      };
+      finalizeAndRespond();
+      return;
+    }
 
     // 1) Direct deterministic command processor (for 'direct' mode, or 'auto' when command matches)
     if (requestedMode === 'direct' || requestedMode === 'auto') {
@@ -2061,6 +2192,105 @@ async function startServer(): Promise<void> {
     }
 
     res.status(400).json({ ok: false, error: `Nieznana akcja Protokołu Cienia Dobra: ${action}` });
+  });
+
+  app.post('/api/hyperspace/alexandria-download', (req, res) => {
+    const nowIso = new Date().toISOString();
+    const postToChat = Boolean(req.body?.postToChat);
+    const result = executeAlexandriaSpacetimeDownload(vmState, nowIso);
+    vmState = result.state;
+    if (postToChat) {
+      const chatMsg = {
+        id: `msg-n-alex-${Date.now().toString(36)}`,
+        role: 'nikola' as const,
+        senderName: 'Nikola Mitek · Archiwum Aleksandryjskie',
+        avatarKey: 'avatar_nikola' as const,
+        ts: nowIso,
+        content: `Zakończyłam **symulację transmisji czasoprzestrzennej** z Modułu Ziemia (48 p.n.e.) i skatalogowałam **7 udokumentowanych historycznie dzieł szkoły aleksandryjskiej** (${result.archive.totalScrollsIndexed} zwojów) w \`${result.archive.manifestPath}\`. Otwórz interaktywny czytnik poniżej, aby przeglądać działy i fragmenty.`,
+        attachments: [],
+        widgets: [result.widget],
+        vllmMeta: {
+          nodeId: 'orbital_station' as const,
+          nodeLabel: 'Moduł Ziemia · Archiwum Aleksandryjskie',
+          model: vmState.vllmHybrid.primary.vllmModel,
+          mcpTool: 'hyperspace.alexandria.archive',
+          latencyMs: 14,
+          usedFallback: false,
+          executionMode: 'hybrid-bridge' as const,
+        },
+      };
+      vmState = {
+        ...vmState,
+        chatMessages: [...vmState.chatMessages, chatMsg].slice(-80),
+      };
+    }
+    persistAuxiliaryInfrastructureBundles(vmState);
+    schedulePersist();
+    broadcastWs({ type: 'vm:state', state: vmState });
+    res.json({ ok: true, archive: result.archive, state: vmState });
+  });
+
+  app.post('/api/security/vault/encrypt', (_req, res) => {
+    const nowIso = new Date().toISOString();
+    const result = encryptWorkspaceVaultOnDisk(process.cwd(), vmState, VAULT_MASTER_SECRET, nowIso);
+    vmState = result.state;
+    schedulePersist();
+    broadcastWs({ type: 'vm:state', state: vmState });
+    res.json({ ok: true, vault: result.vault, state: vmState });
+  });
+
+  app.post('/api/security/vault/verify', (_req, res) => {
+    const nowIso = new Date().toISOString();
+    const result = verifyWorkspaceVaultOnDisk(process.cwd(), vmState, VAULT_MASTER_SECRET, nowIso);
+    if (!result.ok) {
+      res.status(400).json({ ok: false, error: result.error, state: vmState });
+      return;
+    }
+    vmState = result.state;
+    schedulePersist();
+    broadcastWs({ type: 'vm:state', state: vmState });
+    res.json({ ok: true, vault: result.vault, state: vmState });
+  });
+
+  app.post('/api/security/emergency-ai', (req, res) => {
+    const nowIso = new Date().toISOString();
+    const rawAction = typeof req.body?.action === 'string' ? req.body.action : 'prepare';
+    const action =
+      rawAction === 'drill' || rawAction === 'activate_standby' || rawAction === 'stand_down'
+        ? rawAction
+        : 'prepare';
+    const postToChat = Boolean(req.body?.postToChat);
+    const result = runEmergencyAiContinuityAction(vmState, action, nowIso);
+    vmState = result.state;
+    if (postToChat) {
+      const chatMsg = {
+        id: `msg-n-aegis-${Date.now().toString(36)}`,
+        role: 'nikola' as const,
+        senderName: 'Nikola Mitek · AEGIS-2 Continuity',
+        avatarKey: 'avatar_nikola' as const,
+        ts: nowIso,
+        content: `Zaktualizowałam jawną procedurę awaryjną drugiego AI **${result.continuity.secondaryAiName}** (\`${result.continuity.sourceModel}\` @ \`orbital_station\`) -> status **${result.continuity.status}**. Obowiązuje polityka **${result.continuity.securityPolicy}** (wyłącznie audytowany Break-Glass, zero ukrytych backdoorów).`,
+        attachments: [],
+        widgets: [result.widget],
+        vllmMeta: {
+          nodeId: 'orbital_station' as const,
+          nodeLabel: 'AEGIS-2 · Audited Break-Glass Continuity',
+          model: result.continuity.sourceModel,
+          mcpTool: `security.aegis2.${action}`,
+          latencyMs: 11,
+          usedFallback: false,
+          executionMode: 'hybrid-bridge' as const,
+        },
+      };
+      vmState = {
+        ...vmState,
+        chatMessages: [...vmState.chatMessages, chatMsg].slice(-80),
+      };
+    }
+    persistAuxiliaryInfrastructureBundles(vmState);
+    schedulePersist();
+    broadcastWs({ type: 'vm:state', state: vmState });
+    res.json({ ok: true, continuity: result.continuity, state: vmState });
   });
 
   app.get('/api/hyperspace', (_req, res) => {
@@ -2599,7 +2829,12 @@ async function startServer(): Promise<void> {
               nowIso: now,
             }).then((res) => {
               if (res.ok) {
-                vmState = syncDeployedManifestsFromDisk(res.state, now);
+                let next = syncDeployedManifestsFromDisk(res.state, now);
+                if (res.needsVaultEncrypt) {
+                  next = encryptWorkspaceVaultOnDisk(process.cwd(), next, VAULT_MASTER_SECRET, now).state;
+                }
+                vmState = next;
+                persistAuxiliaryInfrastructureBundles(vmState);
                 schedulePersist();
                 broadcastWs({ type: 'vm:state', state: vmState });
               } else {

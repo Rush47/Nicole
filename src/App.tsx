@@ -59,6 +59,7 @@ export default function App() {
     subagentStatus,
     subagentBusy,
     worldRestorationBusy,
+    infraActionBusy,
     syncNotice,
     errorMessage,
     clearError,
@@ -94,6 +95,12 @@ export default function App() {
     refreshSubagentStatus,
     executeSubagentCommand,
     dispatchWorldRestoration,
+    reprocessPendingRoot,
+    summonChatWidget,
+    downloadAlexandriaArchive,
+    encryptCryptoVault,
+    verifyCryptoVault,
+    triggerEmergencyAiAction,
   } = useLiveTransmission();
 
   const localLockdownActive = Boolean(state.localLockdown?.active);
@@ -128,7 +135,11 @@ export default function App() {
           : 'bg-rose-400';
 
   const handleChatSwitchView = (target: string) => {
-    if (target === 'fleet') {
+    if (target === 'hyperspace') {
+      setActiveView('hyperspace');
+    } else if (target === 'subagent') {
+      setActiveView('subagent');
+    } else if (target === 'fleet') {
       setActiveView('fleet');
     } else if (target === 'live') {
       setActiveView('live');
@@ -549,6 +560,12 @@ export default function App() {
             }}
             worldRestorationBusy={worldRestorationBusy}
             onDispatchWorldRestoration={dispatchWorldRestoration}
+            infraActionBusy={infraActionBusy}
+            onDownloadAlexandria={downloadAlexandriaArchive}
+            onEncryptVault={encryptCryptoVault}
+            onVerifyVault={verifyCryptoVault}
+            onEmergencyAiAction={triggerEmergencyAiAction}
+            onOpenChat={() => setActiveView('chat')}
           />
         )}
 
@@ -578,6 +595,7 @@ export default function App() {
             lucyPolling={lucyPolling}
             proactiveBusy={proactiveBusy}
             unlockBusy={unlockBusy}
+            infraActionBusy={infraActionBusy}
             onSendChat={sendChatMessage}
             onClearChat={clearChat}
             onPollLucyNotifications={pollLucyNotifications}
@@ -608,6 +626,8 @@ export default function App() {
               await unlockSystem('Odblokowanie systemu i KERNEL /root z Czatu Nikoli');
             }}
             onUpdateVllmHybrid={updateVllmHybrid}
+            onReprocessPendingRoot={reprocessPendingRoot}
+            onSummonChatWidget={summonChatWidget}
           />
         )}
 

@@ -14,6 +14,7 @@ import {
   RefreshCw,
   RotateCw,
   Send,
+  Shield,
   ShieldAlert,
   Sparkles,
   Terminal,
@@ -23,12 +24,24 @@ import {
   X,
 } from 'lucide-react';
 import { MEDIA_ASSETS, resolveMediaAssetUrl } from '../constants/mediaAssets';
+import { INFRA_REPORT_CATEGORY_META } from '../core/lucyInfraNotifications';
 import { VLLM_MODEL_CATALOG } from '../core/vllmHybrid';
+import {
+  ArchiveReaderWidget,
+  INTERACTIVE_LIBRARY_SUMMON_ITEMS,
+  InteractiveChecklistWidget,
+  InteractivePollWidget,
+  InteractiveTabsWidget,
+  RechartsInteractiveWidget,
+  RichMarkdownRenderer,
+} from './ChatInteractiveLibrary';
 import type {
   ChatActionItem,
   ChatAttachment,
   ChatRichWidget,
   ChatSendPayload,
+  ChatTargetAi,
+  InfraReportCategory,
   NikolaChatMessage,
   VllmHybridPatch,
   VmTransmissionState,
@@ -40,6 +53,7 @@ interface NikolaChatPanelProps {
   lucyPolling: boolean;
   proactiveBusy?: boolean;
   unlockBusy?: boolean;
+  infraActionBusy?: boolean;
   onSendChat: (payload: ChatSendPayload) => Promise<{ ok: boolean; error?: string }>;
   onClearChat: () => Promise<void>;
   onPollLucyNotifications: (scope?: 'next' | 'all') => Promise<{ ok: boolean; error?: string }>;
@@ -57,6 +71,10 @@ interface NikolaChatPanelProps {
   onTriggerProactive?: () => Promise<{ ok: boolean; error?: string }>;
   onUnlockSystem?: () => Promise<void>;
   onUpdateVllmHybrid?: (patch: VllmHybridPatch) => Promise<{ ok: boolean; error?: string }>;
+  onReprocessPendingRoot?: () => Promise<{ ok: boolean; processedCount?: number; error?: string }>;
+  onSummonChatWidget?: (
+    kind: 'tabs' | 'poll' | 'checklist' | 'chart' | 'alexandria'
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const ALLOWED_IMAGE_MIMES = new Set([
@@ -69,13 +87,44 @@ const ALLOWED_IMAGE_MIMES = new Set([
 const MAX_UPLOAD_BYTES = 2_500_000;
 
 const QUICK_PROMPTS: Array<{ label: string; text: string; root?: boolean }> = [
-  { label: 'Cześć Nikola!', text: 'Cześć Nikola! Co u Ciebie słychać?' },
-  { label: 'Swobodna rozmowa', text: 'Jak się czujesz teraz w bezpośrednim środowisku bez SSH i MCP?' },
+  { label: 'Cześć Nikola!', text: 'Cześć Nikola! Jak się dziś czujesz? Porozmawiajmy swobodnie.' },
+  { label: 'Aleksandria 48 p.n.e.', text: 'Nawiąż transmisję czasoprzestrzenną i pokaż archiwum Biblioteki Aleksandryjskiej.' },
+  { label: 'Raport AEGIS-2', text: '@aegis-2 Podaj pełny raport bezpieczeństwa, ataków, misji, badań i transmisji.' },
   { label: 'root: cat /proc/version', text: '/root cat /proc/version', root: true },
-  { label: 'root: ls -la data/', text: '/root ls -la data/', root: true },
-  { label: 'root: uname -a', text: '/root uname -a', root: true },
-  { label: 'Wykres UE5 + VM', text: 'Pokaż wykres telemetrii Unreal Engine 5.5 i zasobów VM' },
+  { label: 'root: procedury AEGIS-2', text: '/root Przygotuj procedury awaryjne drugiego AI AEGIS-2 na orbital_station', root: true },
+  { label: 'Wykres Recharts', text: 'Pokaż wykres telemetrii Unreal Engine 5.6 i zasobów VM' },
 ];
+
+const REPORT_CATEGORY_STYLE: Record<
+  InfraReportCategory,
+  { border: string; badge: string; label: string }
+> = {
+  attack_defense: {
+    border: 'border-rose-500/45 border-l-rose-500 bg-rose-950/15',
+    badge: 'border-rose-500/50 bg-rose-500/15 text-rose-300',
+    label: INFRA_REPORT_CATEGORY_META.attack_defense.shortLabel,
+  },
+  mission: {
+    border: 'border-emerald-500/40 border-l-emerald-400 bg-emerald-950/12',
+    badge: 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300',
+    label: INFRA_REPORT_CATEGORY_META.mission.shortLabel,
+  },
+  research: {
+    border: 'border-violet-500/40 border-l-violet-400 bg-violet-950/12',
+    badge: 'border-violet-500/50 bg-violet-500/15 text-violet-300',
+    label: INFRA_REPORT_CATEGORY_META.research.shortLabel,
+  },
+  transmission: {
+    border: 'border-cyan-500/40 border-l-cyan-400 bg-[#08121f]',
+    badge: 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300',
+    label: INFRA_REPORT_CATEGORY_META.transmission.shortLabel,
+  },
+  critical_ops: {
+    border: 'border-amber-500/40 border-l-amber-400 bg-amber-950/12',
+    badge: 'border-amber-500/50 bg-amber-500/15 text-amber-300',
+    label: INFRA_REPORT_CATEGORY_META.critical_ops.shortLabel,
+  },
+};
 
 function formatShortTime(iso: string): string {
   try {
@@ -93,58 +142,6 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function renderInlineMarkdown(text: string): React.ReactNode[] {
-  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
-  return tokens.map((token, idx) => {
-    if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
-      return (
-        <strong key={idx} className="font-semibold text-slate-50">
-          {token.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (token.startsWith('`') && token.endsWith('`') && token.length > 2) {
-      return (
-        <code
-          key={idx}
-          className="px-1.5 py-0.5 text-[12px] font-mono bg-[#05080f] border border-slate-700/80 text-cyan-300"
-        >
-          {token.slice(1, -1)}
-        </code>
-      );
-    }
-    return <React.Fragment key={idx}>{token}</React.Fragment>;
-  });
-}
-
-function renderFormattedChatText(content: string): React.ReactNode {
-  const lines = content.split('\n');
-  return (
-    <div className="space-y-1.5">
-      {lines.map((rawLine, idx) => {
-        const trimmed = rawLine.trim();
-        if (!trimmed) {
-          return <div key={idx} className="h-1.5" />;
-        }
-        const bulletMatch = trimmed.match(/^(?:[*-]|•)\s+(.*)$/);
-        if (bulletMatch) {
-          return (
-            <div key={idx} className="flex items-start gap-2 pl-1">
-              <span className="mt-2 h-1.5 w-1.5 shrink-0 bg-cyan-400" aria-hidden="true" />
-              <span className="flex-1">{renderInlineMarkdown(bulletMatch[1])}</span>
-            </div>
-          );
-        }
-        return (
-          <p key={idx} className="leading-relaxed">
-            {renderInlineMarkdown(rawLine)}
-          </p>
-        );
-      })}
-    </div>
-  );
 }
 
 const AvatarImg: React.FC<{
@@ -172,165 +169,6 @@ const AvatarImg: React.FC<{
       onError={() => setFailed(true)}
       className={`${sizeClass} shrink-0 object-cover border border-slate-700 bg-[#0b1019]`}
     />
-  );
-};
-
-const InteractiveChartWidget: React.FC<{
-  widget: Extract<ChatRichWidget, { kind: 'chart' }>;
-}> = ({ widget }) => {
-  const [activeIdx, setActiveIdx] = useState<number>(
-    Math.max(0, (widget.series[0]?.points.length ?? 1) - 1)
-  );
-  const primary = widget.series[0];
-  const secondary = widget.series[1];
-  const count = primary?.points.length ?? 0;
-
-  if (!primary || count === 0) return null;
-
-  const w = 520;
-  const h = 132;
-  const padX = 24;
-  const padY = 16;
-
-  const allVals = widget.series.flatMap((s) => s.points.map((p) => p.value));
-  const maxVal = Math.max(10, ...allVals) * 1.15;
-
-  const toCoords = (pts: Array<{ label: string; value: number }>) =>
-    pts.map((pt, idx) => {
-      const x = count === 1 ? w / 2 : padX + (idx / (count - 1)) * (w - padX * 2);
-      const y = h - padY - (Math.max(0, pt.value) / maxVal) * (h - padY * 2);
-      return { x, y, ...pt };
-    });
-
-  const primaryCoords = toCoords(primary.points);
-  const secondaryCoords = secondary ? toCoords(secondary.points) : [];
-  const activePointA = primaryCoords[Math.min(activeIdx, primaryCoords.length - 1)];
-  const activePointB = secondaryCoords[Math.min(activeIdx, secondaryCoords.length - 1)];
-
-  return (
-    <div className="border border-slate-800 bg-[#07090e] p-3.5 space-y-2.5">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <div>
-          <div className="text-xs font-semibold text-slate-100">{widget.title}</div>
-          <div className="text-[11px] font-mono text-slate-400">{widget.subtitle}</div>
-        </div>
-        {activePointA && (
-          <div className="text-[11px] font-mono text-slate-300 tabular-nums">
-            <span className="text-slate-400 mr-2">{activePointA.label}:</span>
-            <span style={{ color: primary.color }}>
-              {primary.label} {activePointA.value}
-              {primary.unit}
-            </span>
-            {secondary && activePointB && (
-              <span className="ml-2.5" style={{ color: secondary.color }}>
-                {secondary.label} {activePointB.value}
-                {secondary.unit}
-              </span>
-            )}
-          </div>
-        )}
-      </div>
-
-      {widget.chartType === 'bar' ? (
-        <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 items-end h-28 pt-2">
-          {primary.points.map((pt, idx) => {
-            const pct = Math.min(100, Math.max(8, (pt.value / maxVal) * 100));
-            const selected = idx === activeIdx;
-            return (
-              <button
-                key={`${pt.label}-${idx}`}
-                type="button"
-                onClick={() => setActiveIdx(idx)}
-                onMouseEnter={() => setActiveIdx(idx)}
-                className="flex flex-col items-center gap-1 h-full justify-end cursor-pointer"
-              >
-                <div className="w-full flex-1 flex items-end bg-slate-900/70 border border-slate-800 p-0.5">
-                  <div
-                    className={`w-full transition-colors ${
-                      selected ? 'bg-amber-400' : 'bg-cyan-500/80'
-                    }`}
-                    style={{ height: `${pct}%` }}
-                  />
-                </div>
-                <span className="text-[10px] font-mono text-slate-400 truncate max-w-full">
-                  {pt.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="space-y-1.5">
-          <svg
-            viewBox={`0 0 ${w} ${h}`}
-            className="w-full h-[132px] overflow-visible"
-            role="img"
-            aria-label={widget.title}
-          >
-            <line x1={padX} y1={padY} x2={w - padX} y2={padY} stroke="#1e293b" strokeWidth="1" />
-            <line
-              x1={padX}
-              y1={h / 2}
-              x2={w - padX}
-              y2={h / 2}
-              stroke="#1e293b"
-              strokeWidth="1"
-            />
-            <line
-              x1={padX}
-              y1={h - padY}
-              x2={w - padX}
-              y2={h - padY}
-              stroke="#1e293b"
-              strokeWidth="1"
-            />
-
-            {secondaryCoords.length > 1 && (
-              <polyline
-                fill="none"
-                stroke={secondary?.color || '#10b981'}
-                strokeWidth="2"
-                strokeLinejoin="round"
-                points={secondaryCoords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
-              />
-            )}
-            {primaryCoords.length > 1 && (
-              <polyline
-                fill="none"
-                stroke={primary.color || '#06b6d4'}
-                strokeWidth="2.5"
-                strokeLinejoin="round"
-                points={primaryCoords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
-              />
-            )}
-
-            {primaryCoords.map((pt, idx) => (
-              <g key={`${pt.label}-${idx}`}>
-                <circle
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={idx === activeIdx ? 5.5 : 3.5}
-                  fill={idx === activeIdx ? '#f59e0b' : primary.color || '#06b6d4'}
-                  className="cursor-pointer"
-                  onMouseEnter={() => setActiveIdx(idx)}
-                  onClick={() => setActiveIdx(idx)}
-                />
-                <text
-                  x={pt.x}
-                  y={h - 2}
-                  textAnchor="middle"
-                  fill="#94a3b8"
-                  fontSize="10"
-                  fontFamily="JetBrains Mono, monospace"
-                >
-                  {pt.label}
-                </text>
-              </g>
-            ))}
-          </svg>
-        </div>
-      )}
-    </div>
   );
 };
 
@@ -443,6 +281,7 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
   lucyPolling,
   proactiveBusy = false,
   unlockBusy = false,
+  infraActionBusy = false,
   onSendChat,
   onClearChat,
   onPollLucyNotifications,
@@ -455,8 +294,11 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
   onTriggerProactive,
   onUnlockSystem,
   onUpdateVllmHybrid,
+  onReprocessPendingRoot,
+  onSummonChatWidget,
 }) => {
   const [runAsRoot, setRunAsRoot] = useState(false);
+  const [targetAi, setTargetAi] = useState<ChatTargetAi>('nikola');
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -605,6 +447,7 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
           attachments: attachmentsToSend,
           operatorName: 'Operator',
           runAsRoot: forceRootOverride ?? runAsRoot,
+          targetAi,
         });
         if (!res.ok && res.error) {
           setAttachmentError(res.error);
@@ -613,7 +456,7 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
         setPendingUserText(null);
       }
     },
-    [chatSending, onSendChat, pendingAttachments, runAsRoot, vpnActive]
+    [chatSending, onSendChat, pendingAttachments, runAsRoot, targetAi, vpnActive]
   );
 
   const handleComposerSubmit = useCallback(
@@ -823,7 +666,19 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
         );
 
       case 'chart':
-        return <InteractiveChartWidget key={widget.id} widget={widget} />;
+        return <RechartsInteractiveWidget key={widget.id} widget={widget} />;
+
+      case 'interactive-tabs':
+        return <InteractiveTabsWidget key={widget.id} widget={widget} />;
+
+      case 'interactive-poll':
+        return <InteractivePollWidget key={widget.id} widget={widget} />;
+
+      case 'interactive-checklist':
+        return <InteractiveChecklistWidget key={widget.id} widget={widget} />;
+
+      case 'archive-reader':
+        return <ArchiveReaderWidget key={widget.id} widget={widget} />;
 
       case 'image': {
         const src = widget.dataUrl || resolveMediaAssetUrl(widget.assetKey);
@@ -1183,6 +1038,30 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
             </div>
           )}
 
+          {onReprocessPendingRoot && (
+            <button
+              type="button"
+              data-testid="chat-reprocess-root-btn"
+              onClick={() => void onReprocessPendingRoot()}
+              disabled={infraActionBusy || chatSending}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono border border-emerald-500/50 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20 disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <Terminal className="w-3.5 h-3.5" />
+              Przetwórz /root
+            </button>
+          )}
+
+          <button
+            type="button"
+            data-testid="chat-poll-all-reports-btn"
+            onClick={() => void onPollLucyNotifications('all')}
+            disabled={lucyPolling || chatSending}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono border border-amber-500/50 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 disabled:opacity-50 transition-colors cursor-pointer"
+          >
+            <Bell className="w-3.5 h-3.5" />
+            {lucyPolling ? 'Raporty...' : 'Raporty 5 kat.'}
+          </button>
+
           {onTriggerProactive && (
             <button
               type="button"
@@ -1228,101 +1107,108 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
 
           if (isLucyNotification && msg.notificationMeta) {
             const meta = msg.notificationMeta;
+            const catStyle = meta.reportCategory
+              ? REPORT_CATEGORY_STYLE[meta.reportCategory]
+              : REPORT_CATEGORY_STYLE.critical_ops;
             const accentBorder =
               meta.severity === 'critical'
-                ? 'border-rose-500/40 border-l-rose-500 bg-rose-950/15'
-                : meta.severity === 'warn'
-                  ? 'border-amber-500/35 border-l-amber-400 bg-amber-950/15'
-                  : 'border-cyan-500/30 border-l-cyan-400 bg-[#08101c]';
-            const sevLabel =
-              meta.severity === 'critical'
-                ? 'ALERT KRYTYCZNY'
-                : meta.severity === 'warn'
-                  ? 'OSTRZEŻENIE'
-                  : 'TELEMETRIA SSH+MCP';
-            const sevTone =
-              meta.severity === 'critical'
-                ? 'text-rose-400'
-                : meta.severity === 'warn'
-                  ? 'text-amber-300'
-                  : 'text-cyan-300';
-            const bodyLines = msg.content.split('\n');
-            const summaryText = bodyLines.slice(1).join('\n') || msg.content;
+                ? 'border-rose-500/45 border-l-rose-500 bg-rose-950/15'
+                : catStyle.border;
+            const cleanBody = msg.content.replace(/^\*\*[^*]+\*\*\s*\n+/, '').trim() || msg.content;
 
             return (
               <article
                 key={msg.id}
                 data-testid="lucy-chat-notification-card"
+                data-report-category={meta.reportCategory ?? 'critical_ops'}
                 className="flex gap-3.5 items-start"
               >
                 <AvatarImg
                   src={MEDIA_ASSETS.avatar_lucy_ship}
-                  alt="Flagowiec Lucy_01"
-                  initials="L1"
+                  alt="Raport Infrastruktury"
+                  initials="IF"
                   sizeClass="w-10 h-10"
                 />
                 <div className={`flex-1 min-w-0 max-w-4xl border border-l-2 px-4 py-3 space-y-2 ${accentBorder}`}>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span className={`font-semibold ${sevTone}`}>{sevLabel}</span>
-                      <span className="text-slate-500">·</span>
-                      <span className="text-slate-100 font-semibold">Flagowiec Lucy_01</span>
-                      <span className="text-slate-500">·</span>
-                      <span className="text-slate-300">{meta.subsystemLabel}</span>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className={`px-1.5 py-0.5 border text-[10px] font-semibold ${catStyle.badge}`}>
+                        {catStyle.label}
+                      </span>
+                      <span className="text-slate-100 font-semibold">{meta.subsystemLabel}</span>
                       <span className="text-slate-500">·</span>
                       <span className="text-slate-400 tabular-nums">{formatShortTime(msg.ts)}</span>
                     </div>
                     <span className="inline-flex items-center gap-1 text-emerald-400">
                       <Eye className="w-3 h-3" />
-                      Widoczne dla AI
+                      Widoczne dla Nikola & AEGIS-2
                     </span>
                   </div>
 
-                  <div className="text-sm font-semibold text-slate-100">{meta.title}</div>
-                  <p className="text-xs leading-relaxed text-slate-300">{summaryText}</p>
+                  <div className="text-sm font-semibold text-white">{meta.title}</div>
+                  <div className="text-xs leading-relaxed text-slate-200">
+                    <RichMarkdownRenderer content={cleanBody} />
+                  </div>
 
                   <div className="pt-1.5 border-t border-slate-800/70 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-400">
                       <span className="text-cyan-300">{meta.metricsSnapshot}</span>
                       <span>·</span>
-                      <span>{meta.sshRoute}</span>
-                      <span>·</span>
                       <span>{meta.mcpTool}</span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleSend(
-                          `Nikola, widzisz to powiadomienie z flagowca Lucy_01 (${meta.subsystemLabel}): "${meta.title}"? Przeanalizuj je krótko.`,
-                          false
-                        )
-                      }
-                      disabled={chatSending || !vpnActive}
-                      className="px-2.5 py-1 border border-slate-700 bg-[#0d1421] text-cyan-300 hover:border-cyan-500 disabled:opacity-50 transition-colors cursor-pointer"
-                    >
-                      Zapytaj Nikolę
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onSendChat({
+                            text: `Przeanalizuj ten kluczowy raport infrastruktury (${catStyle.label}): "${meta.title}"`,
+                            operatorName: 'Operator',
+                            targetAi: 'nikola',
+                          })
+                        }
+                        disabled={chatSending || !vpnActive}
+                        className="px-2.5 py-1 border border-slate-700 bg-[#0d1421] text-cyan-300 hover:border-cyan-500 disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        Zapytaj Nikolę
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onSendChat({
+                            text: `AEGIS-2, oceń krytyczność i zalecenia dla raportu (${catStyle.label}): "${meta.title}"`,
+                            operatorName: 'Operator',
+                            targetAi: 'aegis2',
+                          })
+                        }
+                        disabled={chatSending || !vpnActive}
+                        className="px-2.5 py-1 border border-emerald-500/45 bg-emerald-950/25 text-emerald-300 hover:border-emerald-400 disabled:opacity-50 transition-colors cursor-pointer"
+                      >
+                        Audyt AEGIS-2
+                      </button>
+                    </div>
                   </div>
                 </div>
               </article>
             );
           }
 
+          const isAegis2 = msg.aiIdentity === 'aegis2';
           const avatarSrc = isUser
             ? operatorAvatar
-            : msg.avatarKey === 'avatar_lucy_ship'
+            : isAegis2 || msg.avatarKey === 'avatar_lucy_ship'
               ? MEDIA_ASSETS.avatar_lucy_ship
               : nikolaAvatar;
 
           return (
             <article
               key={msg.id}
+              data-testid={isAegis2 ? 'chat-aegis2-message' : undefined}
               className={`flex gap-3.5 ${isUser ? 'flex-row-reverse' : 'flex-row'}`}
             >
               <AvatarImg
                 src={avatarSrc}
                 alt={`Awatar ${msg.senderName}`}
-                initials={isUser ? 'OP' : 'NK'}
+                initials={isUser ? 'OP' : isAegis2 ? 'A2' : 'NK'}
                 sizeClass="w-10 h-10"
               />
 
@@ -1333,13 +1219,29 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
                     isUser ? 'justify-end' : 'justify-start'
                   }`}
                 >
-                  <span className="text-slate-100 font-semibold">{msg.senderName}</span>
+                  {isAegis2 && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 border border-emerald-500/50 bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold">
+                      <Shield className="w-3 h-3" />
+                      DRUGIE AI · AEGIS-2
+                    </span>
+                  )}
+                  <span className={`font-semibold ${isAegis2 ? 'text-emerald-200' : 'text-slate-100'}`}>
+                    {msg.senderName}
+                  </span>
                   <span>·</span>
                   <span className="tabular-nums">{formatShortTime(msg.ts)}</span>
                   {msg.vllmMeta && (
                     <>
                       <span>·</span>
-                      <span className={msg.vllmMeta.usedFallback ? 'text-amber-300' : 'text-cyan-400'}>
+                      <span
+                        className={
+                          isAegis2
+                            ? 'text-emerald-400'
+                            : msg.vllmMeta.usedFallback
+                              ? 'text-amber-300'
+                              : 'text-cyan-400'
+                        }
+                      >
                         {msg.vllmMeta.nodeLabel} · {msg.vllmMeta.model}
                       </span>
                       <span>·</span>
@@ -1353,10 +1255,12 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
                   className={`border px-4 py-3 text-sm leading-relaxed break-words ${
                     isUser
                       ? 'border-cyan-500/40 bg-cyan-950/25 text-slate-100 whitespace-pre-wrap'
-                      : 'border-slate-800 bg-[#090e18] text-slate-200 w-full'
+                      : isAegis2
+                        ? 'border-emerald-500/45 border-l-2 border-l-emerald-400 bg-[#071310] text-slate-100 w-full'
+                        : 'border-slate-800 bg-[#090e18] text-slate-200 w-full'
                   }`}
                 >
-                  {isUser ? msg.content : renderFormattedChatText(msg.content)}
+                  {isUser ? msg.content : <RichMarkdownRenderer content={msg.content} />}
                 </div>
 
                 {/* Message Attachments */}
@@ -1541,19 +1445,48 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
           </div>
         )}
 
-        {/* Quick Root & Interactive Prompts */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {QUICK_PROMPTS.map((q) => (
-            <button
-              key={q.label}
-              type="button"
-              onClick={() => handleSend(q.text, Boolean(q.root))}
-              disabled={chatSending || !vpnActive}
-              className="px-2.5 py-1 text-[11px] font-mono border border-slate-800 bg-[#07090e] text-slate-300 hover:border-cyan-500/60 hover:text-cyan-300 disabled:opacity-40 transition-colors cursor-pointer"
+        {/* Quick Root & Interactive Prompts + Interactive Component Library Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {QUICK_PROMPTS.map((q) => (
+              <button
+                key={q.label}
+                type="button"
+                onClick={() => handleSend(q.text, Boolean(q.root))}
+                disabled={chatSending || !vpnActive}
+                className="px-2.5 py-1 text-[11px] font-mono border border-slate-800 bg-[#07090e] text-slate-300 hover:border-cyan-500/60 hover:text-cyan-300 disabled:opacity-40 transition-colors cursor-pointer"
+              >
+                {q.label}
+              </button>
+            ))}
+          </div>
+
+          {onSummonChatWidget && (
+            <div
+              data-testid="chat-interactive-library-bar"
+              className="flex flex-wrap items-center gap-1.5"
             >
-              {q.label}
-            </button>
-          ))}
+              <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 mr-0.5">
+                Elementy UI:
+              </span>
+              {INTERACTIVE_LIBRARY_SUMMON_ITEMS.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.kind}
+                    type="button"
+                    data-testid={`summon-widget-${item.kind}`}
+                    disabled={infraActionBusy || chatSending}
+                    onClick={() => void onSummonChatWidget(item.kind)}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono border border-cyan-500/35 bg-[#09101c] text-cyan-200 hover:border-cyan-400 hover:bg-cyan-500/15 disabled:opacity-40 cursor-pointer"
+                  >
+                    <Icon className="w-3 h-3 text-cyan-400" />
+                    {item.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Pending Attachments Preview Strip */}
@@ -1601,6 +1534,40 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
+              {/* Target AI Selector: Nikola | AEGIS-2 | Dual AI */}
+              <div
+                role="group"
+                aria-label="Wybór aktywnego AI w czacie"
+                data-testid="chat-target-ai-selector"
+                className="inline-flex border border-slate-700 bg-[#07090e] p-0.5 text-xs font-mono"
+              >
+                {(
+                  [
+                    { id: 'nikola', label: 'Nikola Mitek' },
+                    { id: 'aegis2', label: 'AEGIS-2 (Drugie AI)' },
+                    { id: 'dual', label: 'Dual AI (Obie)' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    data-testid={`target-ai-${opt.id}`}
+                    onClick={() => setTargetAi(opt.id)}
+                    className={`px-2.5 py-1 transition-colors cursor-pointer ${
+                      targetAi === opt.id
+                        ? opt.id === 'aegis2'
+                          ? 'bg-emerald-500 text-slate-950 font-semibold'
+                          : opt.id === 'dual'
+                            ? 'bg-violet-500 text-white font-semibold'
+                            : 'bg-cyan-500 text-slate-950 font-semibold'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
               <button
                 type="button"
                 onClick={() => setRunAsRoot((v) => !v)}

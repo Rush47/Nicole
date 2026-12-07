@@ -136,6 +136,18 @@ export interface LiveTransmissionApi {
     summary?: string;
     postToChat?: boolean;
   }) => Promise<{ ok: boolean; error?: string }>;
+  infraActionBusy: boolean;
+  reprocessPendingRoot: () => Promise<{ ok: boolean; processedCount?: number; error?: string }>;
+  summonChatWidget: (
+    kind: 'tabs' | 'poll' | 'checklist' | 'chart' | 'alexandria'
+  ) => Promise<{ ok: boolean; error?: string }>;
+  downloadAlexandriaArchive: (postToChat?: boolean) => Promise<{ ok: boolean; error?: string }>;
+  encryptCryptoVault: () => Promise<{ ok: boolean; error?: string }>;
+  verifyCryptoVault: () => Promise<{ ok: boolean; error?: string }>;
+  triggerEmergencyAiAction: (
+    action: 'prepare' | 'drill' | 'activate_standby' | 'stand_down',
+    postToChat?: boolean
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 function buildWsUrl(): string {
@@ -170,6 +182,7 @@ export function useLiveTransmission(): LiveTransmissionApi {
   const [subagentStatus, setSubagentStatus] = useState<SubagentNikolaStatusPayload | null>(null);
   const [subagentBusy, setSubagentBusy] = useState(false);
   const [worldRestorationBusy, setWorldRestorationBusy] = useState(false);
+  const [infraActionBusy, setInfraActionBusy] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -1268,6 +1281,185 @@ export function useLiveTransmission(): LiveTransmissionApi {
     [flashNotice]
   );
 
+  const reprocessPendingRoot = useCallback(async (): Promise<{
+    ok: boolean;
+    processedCount?: number;
+    error?: string;
+  }> => {
+    setInfraActionBusy(true);
+    try {
+      const res = await fetch('/api/chat/reprocess-root', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (data?.state) setState(data.state);
+      if (data?.ok) {
+        setErrorMessage(null);
+        flashNotice(`Przetworzono ${data.processedCount ?? 0} zaległych poleceń /root`);
+        return { ok: true, processedCount: data.processedCount ?? 0 };
+      }
+      const err = data?.error || 'Nie udało się przetworzyć zaległych poleceń /root.';
+      setErrorMessage(err);
+      return { ok: false, error: err };
+    } catch {
+      const err = 'Błąd połączenia podczas przetwarzania poleceń /root.';
+      setErrorMessage(err);
+      return { ok: false, error: err };
+    } finally {
+      setInfraActionBusy(false);
+    }
+  }, [flashNotice]);
+
+  const summonChatWidget = useCallback(
+    async (
+      kind: 'tabs' | 'poll' | 'checklist' | 'chart' | 'alexandria'
+    ): Promise<{ ok: boolean; error?: string }> => {
+      setInfraActionBusy(true);
+      try {
+        const res = await fetch('/api/chat/widget-showcase', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind }),
+        });
+        const data = await res.json();
+        if (data?.state) setState(data.state);
+        if (data?.ok) {
+          setErrorMessage(null);
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się uruchomić elementu interaktywnego.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd połączenia przy ładowaniu elementu interaktywnego.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } finally {
+        setInfraActionBusy(false);
+      }
+    },
+    []
+  );
+
+  const downloadAlexandriaArchive = useCallback(
+    async (postToChat = true): Promise<{ ok: boolean; error?: string }> => {
+      setInfraActionBusy(true);
+      try {
+        const res = await fetch('/api/hyperspace/alexandria-download', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ postToChat }),
+        });
+        const data = await res.json();
+        if (data?.state) setState(data.state);
+        if (data?.ok) {
+          setErrorMessage(null);
+          flashNotice('Pobrano Archiwum Biblioteki Aleksandryjskiej (7 dzieł historycznych)');
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się nawiązać transmisji z Biblioteką Aleksandryjską.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd połączenia z symulacją transmisji Aleksandrii.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } finally {
+        setInfraActionBusy(false);
+      }
+    },
+    [flashNotice]
+  );
+
+  const encryptCryptoVault = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    setInfraActionBusy(true);
+    try {
+      const res = await fetch('/api/security/vault/encrypt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (data?.state) setState(data.state);
+      if (data?.ok) {
+        setErrorMessage(null);
+        flashNotice('Zaszyfrowano projekt i infrastrukturę (AES-256-GCM + ChaCha20-Poly1305)');
+        return { ok: true };
+      }
+      const err = data?.error || 'Nie udało się zaszyfrować skarbca projektu.';
+      setErrorMessage(err);
+      return { ok: false, error: err };
+    } catch {
+      const err = 'Błąd połączenia podczas szyfrowania skarbca QVAULT-2.0.';
+      setErrorMessage(err);
+      return { ok: false, error: err };
+    } finally {
+      setInfraActionBusy(false);
+    }
+  }, [flashNotice]);
+
+  const verifyCryptoVault = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    setInfraActionBusy(true);
+    try {
+      const res = await fetch('/api/security/vault/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (data?.state) setState(data.state);
+      if (data?.ok) {
+        setErrorMessage(null);
+        flashNotice('Zweryfikowano integralność skarbca QVAULT-2.0 (100% AEAD + HMAC-SHA-512)');
+        return { ok: true };
+      }
+      const err = data?.error || 'Weryfikacja skarbca QVAULT-2.0 nie powiodła się.';
+      setErrorMessage(err);
+      return { ok: false, error: err };
+    } catch {
+      const err = 'Błąd połączenia podczas weryfikacji skarbca QVAULT-2.0.';
+      setErrorMessage(err);
+      return { ok: false, error: err };
+    } finally {
+      setInfraActionBusy(false);
+    }
+  }, [flashNotice]);
+
+  const triggerEmergencyAiAction = useCallback(
+    async (
+      action: 'prepare' | 'drill' | 'activate_standby' | 'stand_down',
+      postToChat = true
+    ): Promise<{ ok: boolean; error?: string }> => {
+      setInfraActionBusy(true);
+      try {
+        const res = await fetch('/api/security/emergency-ai', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, postToChat }),
+        });
+        const data = await res.json();
+        if (data?.state) setState(data.state);
+        if (data?.ok) {
+          setErrorMessage(null);
+          flashNotice(`Zaktualizowano procedurę awaryjną AEGIS-2 (${action})`);
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się wykonać operacji AEGIS-2.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd połączenia podczas operacji AEGIS-2.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } finally {
+        setInfraActionBusy(false);
+      }
+    },
+    [flashNotice]
+  );
+
   return {
     state,
     clientId,
@@ -1286,6 +1478,7 @@ export function useLiveTransmission(): LiveTransmissionApi {
     subagentStatus,
     subagentBusy,
     worldRestorationBusy,
+    infraActionBusy,
     syncNotice,
     errorMessage,
     clearError: () => setErrorMessage(null),
@@ -1321,5 +1514,11 @@ export function useLiveTransmission(): LiveTransmissionApi {
     refreshSubagentStatus,
     executeSubagentCommand,
     dispatchWorldRestoration,
+    reprocessPendingRoot,
+    summonChatWidget,
+    downloadAlexandriaArchive,
+    encryptCryptoVault,
+    verifyCryptoVault,
+    triggerEmergencyAiAction,
   };
 }

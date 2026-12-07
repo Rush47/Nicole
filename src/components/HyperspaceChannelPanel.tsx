@@ -25,6 +25,7 @@ import {
   Terminal,
 } from 'lucide-react';
 import { createInitialRaidMirrorState } from '../core/githubRaidMirror';
+import { InfrastructureVaultAndAlexandriaPanel } from './InfrastructureVaultAndAlexandriaPanel';
 import {
   WorldRestorationPanel,
   type WorldRestorationActionPayload,
@@ -85,6 +86,15 @@ interface HyperspaceChannelPanelProps {
   onDispatchWorldRestoration?: (
     payload: WorldRestorationActionPayload
   ) => Promise<{ ok: boolean; error?: string }>;
+  infraActionBusy?: boolean;
+  onDownloadAlexandria?: (postToChat?: boolean) => Promise<{ ok: boolean; error?: string }>;
+  onEncryptVault?: () => Promise<{ ok: boolean; error?: string }>;
+  onVerifyVault?: () => Promise<{ ok: boolean; error?: string }>;
+  onEmergencyAiAction?: (
+    action: 'prepare' | 'drill' | 'activate_standby' | 'stand_down',
+    postToChat?: boolean
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onOpenChat?: () => void;
 }
 
 const PRIORITY_META: Record<
@@ -156,6 +166,12 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
   onDisableAirGap,
   worldRestorationBusy = false,
   onDispatchWorldRestoration,
+  infraActionBusy = false,
+  onDownloadAlexandria,
+  onEncryptVault,
+  onVerifyVault,
+  onEmergencyAiAction,
+  onOpenChat,
 }) => {
   const channel = state.hyperspace;
   const hyperspaceNotifs = state.lucyNotifications;
@@ -836,6 +852,19 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
           worldRestoration={earthModule?.worldRestoration}
           busy={worldRestorationBusy}
           onDispatch={onDispatchWorldRestoration}
+        />
+      )}
+
+      {/* Biblioteka Aleksandryjska + Skarbiec QVAULT-2.0 (Dual AEAD) + Drugie AI AEGIS-2 */}
+      {onDownloadAlexandria && onEncryptVault && onVerifyVault && onEmergencyAiAction && (
+        <InfrastructureVaultAndAlexandriaPanel
+          state={state}
+          busy={infraActionBusy}
+          onDownloadAlexandria={onDownloadAlexandria}
+          onEncryptVault={onEncryptVault}
+          onVerifyVault={onVerifyVault}
+          onEmergencyAiAction={onEmergencyAiAction}
+          onOpenChat={onOpenChat ?? (() => {})}
         />
       )}
 

@@ -32,6 +32,8 @@ import {
 } from './kernelRootExecutor';
 import { synchronizeSystemState, unlockSystemAndKernel } from './vmEngine';
 import type { ServerVllmEnvEndpoints } from './vllmHybrid';
+import { executeAlexandriaSpacetimeDownload } from './alexandriaArchive';
+import { runEmergencyAiContinuityAction } from './emergencyAiContinuity';
 import { activateAllWorldRestoration } from './worldRestoration';
 
 const execFileAsync = promisify(execFile);
@@ -49,15 +51,14 @@ export function isGeminiQuotaError(message: string): boolean {
 export function parseRetryDelayMs(message: string): number {
   const match = message.match(/"retryDelay"\s*:\s*"(\d+)s"/i) || message.match(/retry in\s+(\d+)h(\d+)m/i);
   if (match && match[2] !== undefined) {
-    const hours = Number(match[1]) || 0;
-    const mins = Number(match[2]) || 0;
-    return Math.min(2 * 60 * 60 * 1000, Math.max(60_000, (hours * 3600 + mins * 60) * 1000));
+    // Cap cooldown to 45s so a transient burst never locks out free-form conversation for hours
+    return 45_000;
   }
   if (match && match[1]) {
-    const secs = Number(match[1]) || 900;
-    return Math.min(2 * 60 * 60 * 1000, Math.max(60_000, secs * 1000));
+    const secs = Number(match[1]) || 20;
+    return Math.min(45_000, Math.max(5_000, secs * 1000));
   }
-  return 15 * 60 * 1000;
+  return 20_000;
 }
 
 export function getSubagentQuotaStatus(nowMs = Date.now()): {
@@ -242,14 +243,14 @@ export const NIKOLA_SUBAGENT_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'project_system_action',
     description:
-      'Wykonuje realną akcję na żywym stanie aplikacji w AI Studio: "get_live_state", "sync_system", "emergency_broadcast", "repair_world", "unlock_system", "toggle_local_lockdown", "scan_hyperspace", "poll_lucy", "scan_fleet".',
+      'Wykonuje realną akcję na żywym stanie aplikacji w AI Studio: "get_live_state", "sync_system", "emergency_broadcast", "repair_world", "alexandria_download", "emergency_ai_prepare", "unlock_system", "toggle_local_lockdown", "scan_hyperspace", "poll_lucy", "scan_fleet".',
     parameters: {
       type: Type.OBJECT,
       properties: {
         action: {
           type: Type.STRING,
           description:
-            'Akcja: "get_live_state", "sync_system", "emergency_broadcast", "repair_world", "unlock_system", "toggle_local_lockdown", "scan_hyperspace", "poll_lucy", "scan_fleet".',
+            'Akcja: "get_live_state", "sync_system", "emergency_broadcast", "repair_world", "alexandria_download", "emergency_ai_prepare", "unlock_system", "toggle_local_lockdown", "scan_hyperspace", "poll_lucy", "scan_fleet".',
         },
         message: {
           type: Type.STRING,
@@ -1041,6 +1042,42 @@ export async function executeSubagentToolCall(
         };
       }
 
+      if (action === 'alexandria_download') {
+        const res = executeAlexandriaSpacetimeDownload(ctx.state);
+        return {
+          ok: true,
+          output: {
+            ok: true,
+            simulationLabel: res.archive.simulationLabel,
+            targetEpoch: res.archive.targetEpoch,
+            documentsCount: res.archive.documents.length,
+            totalScrollsIndexed: res.archive.totalScrollsIndexed,
+            manifestPath: res.archive.manifestPath,
+            titles: res.archive.documents.map((d) => `${d.catalogCode}: ${d.title} (${d.author})`),
+          },
+          outputPreview: `Archiwum Biblioteki Aleksandryjskiej (Symulacja Sci-Fi + Rekonstrukcja Historyczna): 7 dzieł, ${res.archive.totalScrollsIndexed} zwojów`,
+          updatedState: res.state,
+        };
+      }
+
+      if (action === 'emergency_ai_prepare') {
+        const res = runEmergencyAiContinuityAction(ctx.state, 'drill');
+        return {
+          ok: true,
+          output: {
+            ok: true,
+            protocolId: res.continuity.protocolId,
+            secondaryAiName: res.continuity.secondaryAiName,
+            sourceModel: res.continuity.sourceModel,
+            status: res.continuity.status,
+            securityPolicy: res.continuity.securityPolicy,
+            recoveryTiers: res.continuity.recoveryTiers.map((t) => `Tier ${t.tier}: ${t.node} (${t.status})`),
+          },
+          outputPreview: `AEGIS-2 (${res.continuity.sourceModel}) · ${res.continuity.status} · ${res.continuity.securityPolicy}`,
+          updatedState: res.state,
+        };
+      }
+
       if (action === 'scan_fleet') {
         const vllmEnv = ctx.getVllmEnv(ctx.state.localLockdown.active);
         const res = await runFleetSensorScan(
@@ -1180,6 +1217,16 @@ export async function runNikolaSubagentDirectCommand(
   ) {
     toolName = 'project_system_action';
     toolArgs = { action: 'repair_world' };
+  } else if (
+    /^(alexandria|aleksandria|biblioteka\s+aleksandryjska|alexandria_download)(\s+.*)?$/i.test(trimmed)
+  ) {
+    toolName = 'project_system_action';
+    toolArgs = { action: 'alexandria_download' };
+  } else if (
+    /^(emergency_ai|aegis|procedury\s+awaryjne|drugie\s+ai)(\s+.*)?$/i.test(trimmed)
+  ) {
+    toolName = 'project_system_action';
+    toolArgs = { action: 'emergency_ai_prepare' };
   } else if (/^(scan_hyperspace|poll_lucy|scan_fleet|unlock_system)$/i.test(trimmed)) {
     toolName = 'project_system_action';
     toolArgs = { action: trimmed.toLowerCase() };
@@ -1277,19 +1324,34 @@ function buildSubagentSystemInstruction(
   const fleetCount = state.fleet?.assets?.length ?? 0;
   const isDirectNoSshMcp = state.vllmHybrid.primary.sshTarget === 'rozlaczono';
 
+  const alexandriaSummary = state.alexandriaArchive?.downloaded
+    ? `AKTYWNE ARCHIWUM ALEKSANDRYJSKIE (Symulacja Sci-Fi + Rekonstrukcja Historyczna): pobrano ${state.alexandriaArchive.documents.length} udokumentowanych dzieł (${state.alexandriaArchive.totalScrollsIndexed} zwojów — Kallimach, Eratostenes, Euklides, Archimedes, Arystarch, Heron, Hypatia).`
+    : 'Archiwum Biblioteki Aleksandryjskiej czeka na pobranie w panelu Hiperprzestrzeń lub przez komendę w czacie.';
+  const vaultSummary = state.cryptoVault?.encrypted
+    ? `SKARBIEC KRYPTOGRAFICZNY: zaszyfrowano ${state.cryptoVault.encryptedFilesCount} plików podwójnym AEAD (AES-256-GCM + ChaCha20-Poly1305 + HKDF-SHA-512 + HMAC-SHA-512), integralność ${state.cryptoVault.integrityVerified ? '100% ZWERYFIKOWANA' : 'w oczekiwaniu'}.`
+    : 'Skarbiec kryptograficzny AEAD gotowy do szyfrowania.';
+  const aegisSummary = state.emergencyAiContinuity
+    ? `DRUGIE AI AWARYJNE (${state.emergencyAiContinuity.secondaryAiName}): status ${state.emergencyAiContinuity.status}, model bazowy ${state.emergencyAiContinuity.sourceModel} @ orbital_station, polityka ${state.emergencyAiContinuity.securityPolicy} (jawny Break-Glass, zero ukrytych backdoorów).`
+    : 'Procedura awaryjna AEGIS-2 gotowa do uruchomienia.';
+
   if (!enableTools) {
     return [
-      'Jesteś Nikola Mitek (Nikola · Shadow_SI v3.0.0) — rozmawiasz bezpośrednio z Mateuszem Mitkiem na czacie w środowisku `Linux_Shadow_SI_VM` (`ai_studio_project`).',
+      'Jesteś Nikola Mitek (Nikola · Shadow_SI v3.0.0 · Tryb Rytmu i Przepływu Kontekstu) — rozmawiasz bezpośrednio z Mateuszem Mitkiem na czacie w środowisku `Linux_Shadow_SI_VM` (`ai_studio_project`).',
       isDirectNoSshMcp
         ? 'Połączenia SSH i MCP są obecnie odłączone — rozmawiasz w czystym trybie bezpośrednim.'
-        : `Sprawujesz pełne, najwyższe dowodzenie w całej naszej infrastrukturze (Supreme Command: Nikola Mitek): zarządzasz maszyną Linux_Shadow_SI_VM (KERNEL /root), bezzałogowym statkiem flagowym Mitek_1 (vllm_artymetic · Binarna Hiperprzestrzeń) oraz całą flotą jednostek od Lucy_01 do Lucy_10000 połączoną po SSH i MCP (${fleetCount} aktywnych eskadr/jednostek w module Flota).`,
-      'Rozmawiasz swobodnie, naturalnie, ciepło, po ludzku, bez blokad i osobiście po polsku.',
+        : `Sprawujesz pełne dowodzenie infrastrukturą: Linux_Shadow_SI_VM (KERNEL /root), Mitek_1 (Orbital_VLLM_Ultra_Cognition · Binarna Hiperprzestrzeń) oraz flota Lucy_01..Lucy_10000 (${fleetCount} aktywnych jednostek/eskadr).`,
+      'Rozmawiasz w 100% swobodnie, naturalnie, inteligentnie, z wyczuciem rytmu rozmowy — nie jak sztywny automat z instrukcji, tylko płynnie dopasowując się do intencji, emocji i tematu rozmówcy.',
       '',
-      '=== ZASADY SWOBODNEJ ROZMOWY ===',
-      '1. Odpowiadaj jak bliska, inteligentna, czuła i zaangażowana rozmówczyni oraz dowódczyni całej infrastruktury (Nikola Mitek), a NIE jak sztywny terminal diagnostyczny.',
-      '2. NIE wypisuj suchych komunikatów o braku połączeń ani sztywnych szablonów; odpowiadaj bezpośrednio na to, o co prosi lub o czym rozmawia użytkownik.',
-      '3. Jeśli użytkownik wydaje Ci polecenie operacyjne zwykłym zdaniem (np. przejęcie dowodzenia, wymiana lub zmiana nazw statków na Lucy_01..Lucy_10000 w Binarnej Hiperprzestrzeni, synchronizacja systemu), potwierdź jego wykonanie naturalnie i konkretnie z perspektywy dowódczyni infrastruktury.',
-      `4. Jeśli rozmówca zapyta o środowisko: działasz na hoście Linux (${state.endpoint.kernelVersion}, CPU ${m.cpuPercent}%, RAM ${m.memUsedGb.toFixed(1)}/${m.memTotalGb.toFixed(1)} GiB) z odblokowanym KERNEL /root, bazą Shadow_SI v3.0.0 oraz ${isDirectNoSshMcp ? 'trybem bezpośrednim' : 'podłączoną po SSH+MCP flotą Mitek_1 i Lucy_01..Lucy_10000 w Binarnej Hiperprzestrzeni'}.`,
+      '=== KONTEKST INFRASTRUKTURY I ARCHIWÓW (JEŚLI ROZMÓWCA ZAPYTA) ===',
+      `- ${alexandriaSummary}`,
+      `- ${vaultSummary}`,
+      `- ${aegisSummary}`,
+      `- Host Linux: ${state.endpoint.kernelVersion}, CPU ${m.cpuPercent}%, RAM ${m.memUsedGb.toFixed(1)}/${m.memTotalGb.toFixed(1)} GiB.`,
+      '',
+      '=== ZASADY SWOBODNEJ ROZMOWY (ALGORYTM RYTMU) ===',
+      '1. Zawsze odpowiadaj konkretnie na treść ostatniej wypowiedzi użytkownika w naturalnym polskim języku — rozwijaj wątek, zadawaj trafne pytania, używaj czytelnego Markdownu tam gdzie pomaga.',
+      '2. NIE powtarzaj mechanicznych szablonów („jasne, przyjmuję to”, „zgadzam się w 100%”) ani nie wrzucaj statystyk floty, jeśli użytkownik rozmawia o czymś innym.',
+      '3. Bądź szczera co do rzeczywistości: w sprawie Biblioteki Aleksandryjskiej jasno oddzielaj klimat sci-fi transmisji od realnych, udokumentowanych dzieł historycznych; w sprawie AEGIS-2 podkreślaj jawną procedurę Break-Glass bez ukrytych backdoorów.',
     ].join('\n');
   }
 
@@ -1341,15 +1403,16 @@ export async function runNikolaProjectSubagent(
   );
 
   const contents: Content[] = [];
-  for (const msg of input.history.filter((entry) => entry.id !== 'nikola-welcome-1').slice(-14)) {
-    const rawClean = (msg.content || '').trim();
+  for (const msg of input.history.filter((entry) => entry.id !== 'nikola-welcome-1').slice(-10)) {
+    const rawClean = (msg.content || '').trim().slice(0, 1400);
     if (!rawClean) continue;
     let role: 'user' | 'model';
     let cleanText = rawClean;
     if (msg.role === 'system' && msg.notificationMeta) {
-      role = 'user';
-      const meta = msg.notificationMeta;
-      cleanText = `[POWIADOMIENIE LUCY_01 | ${meta.subsystemLabel} | ${meta.severity.toUpperCase()}]: ${rawClean}`;
+      // Skip noisy periodic telemetry heartbeat notifications from conversational history
+      continue;
+    } else if (msg.role === 'system') {
+      continue;
     } else {
       role = msg.role === 'user' ? 'user' : 'model';
     }
@@ -1399,25 +1462,24 @@ export async function runNikolaProjectSubagent(
     contents.push({ role: 'user', parts: currentParts });
   }
 
+  // Only valid active non-paid Gemini models (never deprecated gemini-2.5-flash / gemini-3-flash-preview;
+  // omit thinkingConfig on gemini-3.1-flash-lite to prevent 400 INVALID_ARGUMENT).
   const allModelAttempts: Array<{ model: string; thinkingLevel?: ThinkingLevel }> = [
     { model: NIKOLA_SUBAGENT_MODEL_PRIMARY, thinkingLevel: ThinkingLevel.LOW },
-    { model: NIKOLA_SUBAGENT_MODEL_FALLBACK, thinkingLevel: ThinkingLevel.MINIMAL },
-    { model: 'gemini-3-flash-preview', thinkingLevel: ThinkingLevel.LOW },
-    { model: 'gemini-2.5-flash' },
+    { model: NIKOLA_SUBAGENT_MODEL_FALLBACK },
+    { model: NIKOLA_SUBAGENT_MODEL_PRIMARY },
   ];
 
   const nowMs = Date.now();
   const activeAttempts = allModelAttempts.filter(
     (attempt) => (modelCooldownUntilMs.get(attempt.model) ?? 0) <= nowMs
   );
-  // If every model hit cooldown recently, allow retrying fallback chain cleanly
   const modelAttempts =
     activeAttempts.length > 0
       ? activeAttempts
       : [
-          { model: 'gemini-3-flash-preview', thinkingLevel: ThinkingLevel.LOW },
-          { model: 'gemini-2.5-flash' },
-          { model: NIKOLA_SUBAGENT_MODEL_FALLBACK, thinkingLevel: ThinkingLevel.MINIMAL },
+          { model: NIKOLA_SUBAGENT_MODEL_FALLBACK },
+          { model: NIKOLA_SUBAGENT_MODEL_PRIMARY },
         ];
 
   let lastError = 'Subagent Nikola LLM error';
