@@ -14,6 +14,7 @@ import type {
 import {
   createInitialGithubSyncState,
   createInitialRaidMirrorState,
+  createInitialVmNexusNodes,
   DEFAULT_GITHUB_BRANCH,
   DEFAULT_GITHUB_REPO_NAME,
   DEFAULT_MIRROR_DIRECTORY,
@@ -212,9 +213,21 @@ export function syncRaid1MirrorToMitek1OnDisk(
     );
 
   const totalBlocks = Math.max(40960, Math.round(state.resources.hostTotalStorageGb * 1024));
-  const mdstatLine = `md0 : active raid1 nvme1n1p1[1](Mitek_1:VM_Mitek_1_Mirror_RAID1) nvme0n1p1[0](Linux_Shadow_SI_VM) ${totalBlocks} blocks super 1.2 [2/2] [UU] bitmap: 0/1 pages [0KB]`;
+  const mdstatLine = `md0 : active raid1 nvme1n1p1[1](Mitek_1:VM_Mitek_1_Mirror_RAID1) nvme0n1p1[0](Mitek_1:Linux_Shadow_SI_VM) ${totalBlocks} blocks super 1.2 [2/2] [UU] bitmap: 0/1 pages [0KB]`;
 
-  const updatedVmNodes: VmNexusNodeSpec[] = currentRaid.vmNodes.map((node) => ({
+  const canonicalNodes = createInitialVmNexusNodes(
+    nowIso,
+    state.resources.hostTotalVcpu,
+    state.resources.hostTotalRamGb,
+    state.resources.hostTotalStorageGb
+  );
+  const existingNodes = Array.isArray(currentRaid.vmNodes) ? currentRaid.vmNodes : [];
+  const hasLinuxShadowVm = existingNodes.some((n) => n.id === 'Linux_Shadow_SI_VM');
+  const mergedBaseNodes: VmNexusNodeSpec[] = hasLinuxShadowVm
+    ? existingNodes
+    : [canonicalNodes[0], ...existingNodes];
+
+  const updatedVmNodes: VmNexusNodeSpec[] = mergedBaseNodes.map((node) => ({
     ...node,
     vcpu:
       node.id === 'VM_Shadow_02'
@@ -342,6 +355,9 @@ export function syncRaid1MirrorToMitek1OnDisk(
     lastVerifiedAt: nowIso,
     primaryLeg: {
       ...currentRaid.primaryLeg,
+      vmId: 'Linux_Shadow_SI_VM',
+      label: 'Leg 0 · Primary Host (Linux_Shadow_SI_VM @ Statek kosmiczny Mitek_1)',
+      hostLocation: 'Statek kosmiczny Mitek_1 (MITEK-1 · główny host Linux_Shadow_SI_VM)',
       state: 'IN_SYNC',
       syncedBlocks: totalBlocks,
       totalBlocks,

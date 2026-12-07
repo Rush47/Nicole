@@ -350,6 +350,25 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onSyncRaidMirror && (
+              <button
+                type="button"
+                data-testid="vm-nexus-refresh-btn"
+                onClick={() => {
+                  void onSyncRaidMirror(
+                    'Odświeżenie maszyn wirtualnych VM_Nexus_Core (Linux_Shadow_SI_VM + lustro RAID-1 Mitek_1)'
+                  );
+                  if (!externalBlocked) {
+                    void onScanHyperspace();
+                  }
+                }}
+                disabled={raidBusy || hyperspaceBusy}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono font-semibold border border-cyan-400/70 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${raidBusy ? 'animate-spin' : ''}`} />
+                Odśwież maszyny VM ({vmNexusNodes.length})
+              </button>
+            )}
             {onVerifyRaidMirror && (
               <button
                 type="button"
@@ -398,7 +417,7 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
             </span>
             <span className="text-slate-600">|</span>
             <span className="text-slate-300">
-              Primary: <strong className="text-slate-100">{raidMirror.primaryLeg.vmId}</strong> ({raidMirror.primaryLeg.hostLocation})
+              Primary: <strong className="text-cyan-200">{raidMirror.primaryLeg.vmId}</strong> ({raidMirror.primaryLeg.hostLocation})
             </span>
             <span className="text-cyan-400 font-bold">⇄ 1:1 ⇄</span>
             <span className="text-cyan-300">
@@ -411,6 +430,10 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="text-slate-400">
+              Odświeżono: <code className="text-emerald-300">{formatTime(raidMirror.lastSyncedAt)}</code>
+            </span>
+            <span className="text-slate-600">|</span>
             <span className="text-slate-400">
               Katalog lustra: <code className="text-cyan-300">{raidMirror.mirrorDirectory}</code>
             </span>
@@ -429,39 +452,52 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
           </div>
         </div>
 
-        {/* VM_Nexus_Core Virtual Machines Grid (Includes VM_Mitek_1_Mirror_RAID1 + Mitek_1 VMs) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-2.5">
-          {vmNexusNodes.map((vm) => (
-            <div
-              key={vm.id}
-              data-testid="vm-nexus-node-card"
-              data-vm-id={vm.id}
-              className={`border p-3 flex flex-col justify-between gap-2 text-xs font-mono ${
-                vm.raidMemberRole === 'RAID1_MIRROR_MITEK1'
-                  ? 'border-emerald-500/55 bg-[#0c1724]'
-                  : 'border-slate-800 bg-[#0d1422]'
-              }`}
-            >
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 font-bold text-slate-100 truncate">
-                    <Server
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        vm.raidMemberRole === 'RAID1_MIRROR_MITEK1'
-                          ? 'text-emerald-400'
-                          : 'text-cyan-400'
+        {/* VM_Nexus_Core Virtual Machines Grid (Includes Linux_Shadow_SI_VM + VM_Mitek_1_Mirror_RAID1 + Mitek_1 VMs) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+          {vmNexusNodes.map((vm) => {
+            const isPrimaryLinuxShadow = vm.id === 'Linux_Shadow_SI_VM';
+            const isRaidMirror = vm.raidMemberRole === 'RAID1_MIRROR_MITEK1';
+            return (
+              <div
+                key={vm.id}
+                data-testid="vm-nexus-node-card"
+                data-vm-id={vm.id}
+                className={`border p-3.5 flex flex-col justify-between gap-2.5 text-xs font-mono ${
+                  isPrimaryLinuxShadow
+                    ? 'border-cyan-400/75 bg-[#0a1829]'
+                    : isRaidMirror
+                      ? 'border-emerald-500/55 bg-[#0c1724]'
+                      : 'border-slate-800 bg-[#0d1422]'
+                }`}
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-slate-100">
+                      <Server
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          isPrimaryLinuxShadow
+                            ? 'text-cyan-300'
+                            : isRaidMirror
+                              ? 'text-emerald-400'
+                              : 'text-cyan-400'
+                        }`}
+                      />
+                      {vm.name}
+                    </span>
+                    <span
+                      className={`text-[10px] px-1.5 py-0.5 border shrink-0 ${
+                        isPrimaryLinuxShadow
+                          ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50 font-semibold'
+                          : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                       }`}
-                    />
-                    {vm.name}
-                  </span>
-                  <span className="text-[10px] px-1.5 py-0.5 bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
-                    {vm.status}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-1 text-[10px] text-emerald-300/90">
-                  <span>{vm.raidMemberRole}</span>
-                  <span className="text-slate-400">{vm.raidParityStatus}</span>
-                </div>
+                    >
+                      {isPrimaryLinuxShadow ? 'HOST: Mitek_1 · AKTYWNA' : vm.status}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-1 text-[10px] text-emerald-300/90">
+                    <span>{vm.raidMemberRole}</span>
+                    <span className="text-slate-400">{vm.raidParityStatus}</span>
+                  </div>
                 <div className="text-[11px] text-slate-300 font-sans line-clamp-2">{vm.role}</div>
                 <div className="text-[10px] text-slate-400 truncate" title={vm.sshTarget}>
                   <Terminal className="w-3 h-3 inline mr-1 text-cyan-400" />
@@ -495,8 +531,9 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
                   ))}
                 </div>
               </div>
-            </div>
-          ))}
+              </div>
+            );
+          })}
         </div>
       </div>
 

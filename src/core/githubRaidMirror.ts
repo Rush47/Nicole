@@ -30,6 +30,24 @@ export function createInitialVmNexusNodes(
 
   return [
     {
+      id: 'Linux_Shadow_SI_VM',
+      name: 'Linux_Shadow_SI_VM',
+      role: 'Główna maszyna wirtualna systemu (Host: statek Mitek_1 · KERNEL /root · Nikola Mitek Supreme Command · RAID-1 Primary Leg 0)',
+      mode: 'HYBRYDA SSH+MCP',
+      sshTarget: 'root@mitek-1.binary-hyperspace.internal:2222',
+      mcpEndpoint: 'ssh+mcp://mitek_1/vllm_artymetic/linux_shadow_si_vm',
+      vllmPort: 8000,
+      vcpu: safeVcpu,
+      ramGb: safeRam,
+      storageGb: safeStorage,
+      status: 'REPLIKACJA RAID-1',
+      raidMemberRole: 'RAID1_PRIMARY_ORIGIN',
+      raidDevice: '/dev/nvme0n1p1 -> /dev/md0 [Leg 0 · Host Mitek_1]',
+      raidParityStatus: '[UU] 100% SYNCED',
+      mirroredSystemPath: 'linux_shadow_si_vm/vm-manifest.json',
+      lastMirroredAt: nowIso,
+    },
+    {
       id: 'VM_Mitek_1_Mirror_RAID1',
       name: 'VM_Mitek_1_Mirror_RAID1',
       role: 'Lustrzane Odbicie 1:1 Systemu Linux_Shadow_SI_VM na statku Mitek_1 (RAID-1 /dev/md0 + DRBD9)',
@@ -68,7 +86,7 @@ export function createInitialVmNexusNodes(
     {
       id: 'VM_Shadow_01',
       name: 'VM_Shadow_01',
-      role: 'Węzeł źródłowy Linux_Shadow_SI_VM (KERNEL /root · Nikola Mitek Supreme Command)',
+      role: 'Węzeł pomocniczy KVM / cgroup (Mostek interfejsu 1:1 dla Linux_Shadow_SI_VM @ Mitek_1)',
       mode: 'HYBRYDA SSH+MCP',
       sshTarget: 'root@vm-shadow-01.binary-hyperspace.internal:2201',
       mcpEndpoint: 'ssh+mcp://mitek_1/vm_nexus/vm_shadow_01',
@@ -76,11 +94,11 @@ export function createInitialVmNexusNodes(
       vcpu: safeVcpu,
       ramGb: safeRam,
       storageGb: safeStorage,
-      status: 'REPLIKACJA RAID-1',
-      raidMemberRole: 'RAID1_PRIMARY_ORIGIN',
-      raidDevice: '/dev/nvme0n1p1 -> /dev/md0 [Leg 0 · Origin]',
+      status: 'POŁĄCZONA',
+      raidMemberRole: 'RAID1_CORE_MITEK1',
+      raidDevice: '/dev/drbd0-shadow01 -> /dev/md0 [Bridge]',
       raidParityStatus: '[UU] 100% SYNCED',
-      mirroredSystemPath: 'linux_shadow_si_vm/vm-manifest.json',
+      mirroredSystemPath: 'linux_shadow_si_vm/nodes_map.conf',
       lastMirroredAt: nowIso,
     },
     {
@@ -146,7 +164,7 @@ export function createInitialRaidMirrorState(
     primaryLeg: {
       legIndex: 0,
       label: 'Leg 0 · Primary Host (Linux_Shadow_SI_VM @ Statek kosmiczny Mitek_1)',
-      vmId: 'VM_Shadow_01',
+      vmId: 'Linux_Shadow_SI_VM',
       hostLocation: 'Statek kosmiczny Mitek_1 (MITEK-1 · główny host Linux_Shadow_SI_VM)',
       devicePath: '/dev/nvme0n1p1 -> /dev/md0 [0 · Host Mitek_1]',
       sshTarget: 'root@mitek-1.binary-hyperspace.internal:2222',

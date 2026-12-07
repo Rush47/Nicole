@@ -26,6 +26,20 @@
   "vmNexusConfig": "linux_shadow_si_vm/nodes_map.conf",
   "vmNexusNodes": [
     {
+      "id": "Linux_Shadow_SI_VM",
+      "name": "Linux_Shadow_SI_VM (Główna maszyna wirtualna · Host: Statek Mitek_1 · Leg 0)",
+      "mode": "HYBRID_SSH_MCP",
+      "raidRole": "RAID1_PRIMARY_ORIGIN [UU] 100%",
+      "sshTarget": "root@mitek-1.binary-hyperspace.internal:2222",
+      "mcpEndpoint": "ssh+mcp://mitek_1/vllm_artymetic/linux_shadow_si_vm",
+      "vllmTunnelPort": 8000,
+      "cgroupSlice": "/sys/fs/cgroup/vm_nexus/linux_shadow_si_vm",
+      "vcpu": 8,
+      "ramGb": 12,
+      "status": "RAID1_PRIMARY_ACTIVE_MITEK1",
+      "commander": "Nikola Mitek"
+    },
+    {
       "id": "VM_Mitek_1_Mirror_RAID1",
       "name": "VM_Mitek_1_Mirror_RAID1 (Lustro 1:1 RAID-1 /dev/md0 + DRBD9)",
       "mode": "HYBRID_SSH_MCP",
@@ -117,5 +131,5 @@
     "memTotalGb": 12,
     "diskTotalGb": 188.35
   },
-  "syncedAt": "2026-12-07T11:32:18.844Z"
+  "syncedAt": "2026-12-07T11:35:48.603Z"
 }

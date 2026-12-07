@@ -27,9 +27,10 @@ test('Linux_Shadow_SI_VM host is migrated to spaceship Mitek_1 with identical in
   assert.ok(state.endpoint.engineName.includes('Mitek_1'));
 });
 
-test('createInitialRaidMirrorState populates 5 VM_Nexus_Core nodes and 1:1 RAID-1 legs on Mitek_1', () => {
+test('createInitialRaidMirrorState populates 6 VM_Nexus_Core nodes including Linux_Shadow_SI_VM and 1:1 RAID-1 legs on Mitek_1', () => {
   const nodes = createInitialVmNexusNodes('2026-12-07T03:00:00.000Z', 8, 32, 512);
-  assert.equal(nodes.length, 5);
+  assert.equal(nodes.length, 6);
+  assert.equal(nodes[0]?.id, 'Linux_Shadow_SI_VM');
   assert.ok(nodes.some((n) => n.id === 'VM_Mitek_1_Mirror_RAID1'));
   assert.ok(nodes.some((n) => n.id === 'VM_Mitek_1_Core'));
   assert.ok(nodes.some((n) => n.id === 'VM_Shadow_01'));
@@ -40,7 +41,7 @@ test('createInitialRaidMirrorState populates 5 VM_Nexus_Core nodes and 1:1 RAID-
   assert.equal(raid.arrayName, '/dev/md0');
   assert.ok(raid.raidLevel.includes('RAID-1'));
   assert.equal(raid.syncPercent, 100);
-  assert.equal(raid.primaryLeg.vmId, 'VM_Shadow_01');
+  assert.equal(raid.primaryLeg.vmId, 'Linux_Shadow_SI_VM');
   assert.ok(raid.primaryLeg.hostLocation.includes('Mitek_1'));
   assert.equal(raid.mitek1MirrorLeg.vmId, 'VM_Mitek_1_Mirror_RAID1');
 });
@@ -49,16 +50,16 @@ test('updateVmNexusNodeModeInState and spawnVmNexusNodeInState update VM_Nexus_C
   const base = createInitialVmState('2026-12-07T03:00:00.000Z');
   const updatedModeRes = updateVmNexusNodeModeInState(
     base,
-    'VM_Mitek_1_Mirror_RAID1',
+    'Linux_Shadow_SI_VM',
     'SSH',
     '2026-12-07T03:01:00.000Z'
   );
   assert.equal(updatedModeRes.ok, true);
   if (!updatedModeRes.ok) return;
-  const mirrorNode = updatedModeRes.state.raidMirror.vmNodes.find(
-    (n) => n.id === 'VM_Mitek_1_Mirror_RAID1'
+  const primaryVmNode = updatedModeRes.state.raidMirror.vmNodes.find(
+    (n) => n.id === 'Linux_Shadow_SI_VM'
   );
-  assert.equal(mirrorNode?.mode, 'SSH');
+  assert.equal(primaryVmNode?.mode, 'SSH');
 
   const spawnedRes = spawnVmNexusNodeInState(
     updatedModeRes.state,
@@ -66,8 +67,8 @@ test('updateVmNexusNodeModeInState and spawnVmNexusNodeInState update VM_Nexus_C
     '2026-12-07T03:02:00.000Z'
   );
   assert.equal(spawnedRes.ok, true);
-  assert.equal(spawnedRes.state.raidMirror.vmNodes.length, 6);
-  assert.equal(spawnedRes.node.id, 'VM_Mitek_1_Mirror_06');
+  assert.equal(spawnedRes.state.raidMirror.vmNodes.length, 7);
+  assert.equal(spawnedRes.node.id, 'VM_Mitek_1_Mirror_07');
 });
 
 test('createInitialGithubSyncState and applyGithubConfigPatch configure repo Nicole', () => {
@@ -98,7 +99,7 @@ test('createInitialGithubSyncState and applyGithubConfigPatch configure repo Nic
   );
 });
 
-test('syncRaid1MirrorToMitek1OnDisk and verifyRaid1MirrorIntegrityOnDisk write and verify 1:1 mirror artifacts', () => {
+test('syncRaid1MirrorToMitek1OnDisk and verifyRaid1MirrorIntegrityOnDisk write and verify 1:1 mirror artifacts and inject Linux_Shadow_SI_VM when missing', () => {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'raid1-mitek1-test-'));
   try {
     fs.mkdirSync(path.join(tmpRoot, 'data'), { recursive: true });
@@ -108,14 +109,23 @@ test('syncRaid1MirrorToMitek1OnDisk and verifyRaid1MirrorIntegrityOnDisk write a
       'utf8'
     );
     const base = createInitialVmState('2026-12-07T03:00:00.000Z');
+    const legacyState = {
+      ...base,
+      raidMirror: {
+        ...base.raidMirror,
+        vmNodes: base.raidMirror.vmNodes.filter((n) => n.id !== 'Linux_Shadow_SI_VM'),
+      },
+    };
     const synced = syncRaid1MirrorToMitek1OnDisk(
-      base,
+      legacyState,
       tmpRoot,
-      'Test replikacji RAID-1 na statek Mitek_1',
+      'Odświeżenie maszyn wirtualnych i dodanie Linux_Shadow_SI_VM',
       '2026-12-07T03:10:00.000Z'
     );
     assert.equal(synced.state.raidMirror.status, 'ACTIVE_SYNCED');
     assert.equal(synced.state.raidMirror.syncPercent, 100);
+    assert.equal(synced.state.raidMirror.vmNodes[0]?.id, 'Linux_Shadow_SI_VM');
+    assert.equal(synced.state.raidMirror.primaryLeg.vmId, 'Linux_Shadow_SI_VM');
     assert.ok(
       fs.existsSync(
         path.join(tmpRoot, 'linux_shadow_si_vm/mitek_1_raid1_mirror/mdstat_raid1.conf')

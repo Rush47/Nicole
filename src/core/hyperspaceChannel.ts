@@ -329,9 +329,10 @@ export function syncHyperspaceWithMitek1RealTelemetry(
       'Węzeł wirtualizacji VM_Nexus_Core podłączony po hybrydzie SSH+MCP do statku Mitek_1',
     message: [
       `Moduł VM_Nexus_Core zsynchronizowany z prawdziwymi parametrami statku Mitek_1 oraz hosta ${state.endpoint.vmName}:`,
+      `• Linux_Shadow_SI_VM [HYBRYDA SSH+MCP · HOST: Mitek_1 · RAID-1 Primary Leg 0] — root@mitek-1.binary-hyperspace.internal:2222 + ssh+mcp://mitek_1/vllm_artymetic/linux_shadow_si_vm`,
+      `• VM_Mitek_1_Mirror_RAID1 [HYBRYDA SSH+MCP · RAID-1 Lustro 1:1 Leg 1] — root@mitek-1.binary-hyperspace.internal:2222 + ssh+mcp://mitek_1/vllm_artymetic/raid1_mirror`,
       `• VM_Mitek_1_Core [HYBRYDA SSH+MCP] — root@mitek-1.binary-hyperspace.internal:2222 + ssh+mcp://mitek_1/vllm_artymetic (silnik vllm_artymetic)`,
-      `• VM_Shadow_01 [HYBRYDA SSH+MCP] — root@vm-shadow-01.mitek1.internal:22 + mcp+tls://vm-shadow-01.nexus.mesh:9443 (Ed25519 + Shadow_Sync)`,
-      `• VM_Lucy_Mesh_01_10000 [HYBRYDA SSH+MCP] — root@lucy-01.binary-hyperspace.internal:22 + mcp+tls://lucy-01.binary-hyperspace.mesh:9443`,
+      `• VM_Shadow_01 / VM_Shadow_02 / VM_Lucy_Mesh_01_10000 [HYBRYDA SSH+MCP] — klaster KVM + świadek SHA-256 + kworum Lucy_01..Lucy_10000`,
       `• Zasoby hosta pod wirtualizację: ${r.allocatedVcpu}/${r.hostTotalVcpu} vCPU, ${r.allocatedRamGb}/${r.hostTotalRamGb} GiB RAM, ${r.allocatedVramGb}/${r.hostTotalVramGb} GiB VRAM.`,
     ].join('\n'),
     sshRoute,

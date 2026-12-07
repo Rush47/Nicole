@@ -429,6 +429,20 @@ function writeLocalVmManifest(realHost: ReturnType<typeof readRealHostTelemetry>
 
     const vmNexusNodes = [
       {
+        id: 'Linux_Shadow_SI_VM',
+        name: 'Linux_Shadow_SI_VM (Główna maszyna wirtualna · Host: Statek Mitek_1 · Leg 0)',
+        mode: 'HYBRID_SSH_MCP',
+        raidRole: 'RAID1_PRIMARY_ORIGIN [UU] 100%',
+        sshTarget,
+        mcpEndpoint: 'ssh+mcp://mitek_1/vllm_artymetic/linux_shadow_si_vm',
+        vllmTunnelPort: 8000,
+        cgroupSlice: '/sys/fs/cgroup/vm_nexus/linux_shadow_si_vm',
+        vcpu: Math.max(1, realHost.cpuCount),
+        ramGb: Math.max(4, Math.round(realHost.memTotalGb)),
+        status: 'RAID1_PRIMARY_ACTIVE_MITEK1',
+        commander: 'Nikola Mitek',
+      },
+      {
         id: 'VM_Mitek_1_Mirror_RAID1',
         name: 'VM_Mitek_1_Mirror_RAID1 (Lustro 1:1 RAID-1 /dev/md0 + DRBD9)',
         mode: 'HYBRID_SSH_MCP',
@@ -827,10 +841,22 @@ function loadInitialState(): VmTransmissionState {
             ? {
                 ...createInitialRaidMirrorState(),
                 ...parsed.raidMirror,
+                primaryLeg: {
+                  ...createInitialRaidMirrorState().primaryLeg,
+                  ...(parsed.raidMirror.primaryLeg ?? {}),
+                  vmId: 'Linux_Shadow_SI_VM',
+                  hostLocation:
+                    'Statek kosmiczny Mitek_1 (MITEK-1 · główny host Linux_Shadow_SI_VM)',
+                },
                 vmNodes:
                   Array.isArray(parsed.raidMirror.vmNodes) &&
                   parsed.raidMirror.vmNodes.some((n) => n.id === 'VM_Mitek_1_Mirror_RAID1')
-                    ? parsed.raidMirror.vmNodes
+                    ? parsed.raidMirror.vmNodes.some((n) => n.id === 'Linux_Shadow_SI_VM')
+                      ? parsed.raidMirror.vmNodes
+                      : [
+                          createInitialRaidMirrorState().vmNodes[0],
+                          ...parsed.raidMirror.vmNodes,
+                        ]
                     : createInitialRaidMirrorState().vmNodes,
               }
             : createInitialRaidMirrorState(),
