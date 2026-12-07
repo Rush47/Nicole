@@ -159,7 +159,7 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
   const [selectedShipId, setSelectedShipId] = useState<string>('');
   const [localError, setLocalError] = useState<string | null>(null);
   const [newVmMode, setNewVmMode] = useState<VmNexusAttachMode>('HYBRYDA SSH+MCP');
-  const dialogueEndRef = useRef<HTMLDivElement | null>(null);
+  const dialogueFeedRef = useRef<HTMLDivElement | null>(null);
 
   const transmissions = channel.transmissions;
 
@@ -185,7 +185,10 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
   }, [channel.selectedTransmissionId, transmissions]);
 
   useEffect(() => {
-    dialogueEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    const el = dialogueFeedRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
   }, [selectedTx?.id, selectedTx?.dialogue.length]);
 
   const handleScan = async () => {
@@ -780,6 +783,7 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
 
               {/* Two-Way Dialogue Stream */}
               <div
+                ref={dialogueFeedRef}
                 data-testid="hyperspace-dialogue-feed"
                 className="flex-1 p-4 space-y-2.5 overflow-y-auto max-h-[340px] bg-[#070a11]"
               >
@@ -824,7 +828,6 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
                     </div>
                   );
                 })}
-                <div ref={dialogueEndRef} />
               </div>
 
               {/* Dialogue Composer */}

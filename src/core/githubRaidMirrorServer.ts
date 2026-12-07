@@ -227,21 +227,30 @@ export function syncRaid1MirrorToMitek1OnDisk(
     ? existingNodes
     : [canonicalNodes[0], ...existingNodes];
 
-  const updatedVmNodes: VmNexusNodeSpec[] = mergedBaseNodes.map((node) => ({
-    ...node,
-    vcpu:
-      node.id === 'VM_Shadow_02'
-        ? Math.max(2, Math.floor(state.resources.hostTotalVcpu / 2))
-        : Math.max(1, state.resources.hostTotalVcpu),
-    ramGb:
-      node.id === 'VM_Shadow_02'
-        ? Math.max(4, Math.round(state.resources.hostTotalRamGb / 2))
-        : Math.max(4, Math.round(state.resources.hostTotalRamGb)),
-    storageGb: Math.max(40, Math.round(state.resources.hostTotalStorageGb)),
-    raidParityStatus:
-      node.raidMemberRole === 'RAID1_WITNESS_SHA256' ? '[UU] VERIFIED' : '[UU] 100% SYNCED',
-    lastMirroredAt: nowIso,
-  }));
+  const updatedVmNodes: VmNexusNodeSpec[] = mergedBaseNodes.map((node) => {
+    const isLegacyShadow01 =
+      node.id === 'VM_Shadow_01' && node.raidMemberRole === 'RAID1_PRIMARY_ORIGIN';
+    return {
+      ...node,
+      role: isLegacyShadow01
+        ? 'Węzeł pomocniczy KVM / cgroup (Mostek interfejsu 1:1 dla Linux_Shadow_SI_VM @ Mitek_1)'
+        : node.role,
+      status: isLegacyShadow01 ? 'POŁĄCZONA' : node.status,
+      raidMemberRole: isLegacyShadow01 ? 'RAID1_CORE_MITEK1' : node.raidMemberRole,
+      vcpu:
+        node.id === 'VM_Shadow_02'
+          ? Math.max(2, Math.floor(state.resources.hostTotalVcpu / 2))
+          : Math.max(1, state.resources.hostTotalVcpu),
+      ramGb:
+        node.id === 'VM_Shadow_02'
+          ? Math.max(4, Math.round(state.resources.hostTotalRamGb / 2))
+          : Math.max(4, Math.round(state.resources.hostTotalRamGb)),
+      storageGb: Math.max(40, Math.round(state.resources.hostTotalStorageGb)),
+      raidParityStatus:
+        node.raidMemberRole === 'RAID1_WITNESS_SHA256' ? '[UU] VERIFIED' : '[UU] 100% SYNCED',
+      lastMirroredAt: nowIso,
+    };
+  });
 
   try {
     const mirrorDir = path.resolve(workspaceRoot, DEFAULT_MIRROR_DIRECTORY);
