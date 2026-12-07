@@ -12,6 +12,8 @@ import type {
   HyperspaceEmergencyCarrierId,
   KeyInputEvent,
   PointerInputEvent,
+  SubagentCommandExecutionRecord,
+  SubagentNikolaStatusPayload,
   TransmissionEndpointConfig,
   VllmHybridPatch,
   VmNexusAttachMode,
@@ -39,6 +41,8 @@ export interface LiveTransmissionApi {
   proactiveBusy: boolean;
   githubSyncing: boolean;
   raidBusy: boolean;
+  subagentStatus: SubagentNikolaStatusPayload | null;
+  subagentBusy: boolean;
   syncNotice: string | null;
   errorMessage: string | null;
   clearError: () => void;
@@ -111,6 +115,17 @@ export interface LiveTransmissionApi {
   }) => Promise<{ ok: boolean; error?: string }>;
   saveSnapshot: (dataUrl: string, label?: string) => Promise<boolean>;
   deleteSnapshot: (id: string) => Promise<void>;
+  refreshSubagentStatus: () => Promise<void>;
+  executeSubagentCommand: (payload: {
+    command: string;
+    mode?: 'auto' | 'ai' | 'direct';
+    runAsRoot?: boolean;
+    postToChat?: boolean;
+  }) => Promise<{
+    ok: boolean;
+    execution?: SubagentCommandExecutionRecord;
+    error?: string;
+  }>;
 }
 
 function buildWsUrl(): string {
@@ -142,6 +157,8 @@ export function useLiveTransmission(): LiveTransmissionApi {
   const [proactiveBusy, setProactiveBusy] = useState(false);
   const [githubSyncing, setGithubSyncing] = useState(false);
   const [raidBusy, setRaidBusy] = useState(false);
+  const [subagentStatus, setSubagentStatus] = useState<SubagentNikolaStatusPayload | null>(null);
+  const [subagentBusy, setSubagentBusy] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -184,6 +201,17 @@ export function useLiveTransmission(): LiveTransmissionApi {
       })
       .catch(() => {
         // WebSocket will hydrate once connected
+      });
+
+    fetch('/api/subagent/nikola/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!unmountedRef.current && data?.ok && data.subagent) {
+          setSubagentStatus(data.subagent);
+        }
+      })
+      .catch(() => {
+        // Refreshable on demand
       });
 
     function connect(): void {
@@ -1119,6 +1147,73 @@ export function useLiveTransmission(): LiveTransmissionApi {
     [flashNotice]
   );
 
+  const refreshSubagentStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/subagent/nikola/status');
+      const data = await res.json();
+      if (data?.ok && data.subagent) {
+        setSubagentStatus(data.subagent);
+      }
+    } catch {
+      setErrorMessage('Nie udało się pobrać statusu Subagenta Nikola Mitek.');
+    }
+  }, []);
+
+  const executeSubagentCommand = useCallback(
+    async (payload: {
+      command: string;
+      mode?: 'auto' | 'ai' | 'direct';
+      runAsRoot?: boolean;
+      postToChat?: boolean;
+    }): Promise<{
+      ok: boolean;
+      execution?: SubagentCommandExecutionRecord;
+      error?: string;
+    }> => {
+      const trimmed = payload.command.trim();
+      if (!trimmed) {
+        return { ok: false, error: 'Podaj polecenie dla Subagenta Nikola Mitek.' };
+      }
+      setSubagentBusy(true);
+      try {
+        const res = await fetch('/api/subagent/nikola/execute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            command: trimmed,
+            mode: payload.mode ?? 'auto',
+            runAsRoot: Boolean(payload.runAsRoot),
+            postToChat: Boolean(payload.postToChat),
+          }),
+        });
+        const data = await res.json();
+        if (data?.state) {
+          setState(data.state);
+        }
+        if (data?.subagent) {
+          setSubagentStatus(data.subagent);
+        }
+        if (data?.ok) {
+          setErrorMessage(null);
+          flashNotice(
+            `Subagent Nikola Mitek wykonał polecenie (${data?.execution?.toolCalls?.length ?? 0} wywołań narzędzi)`
+          );
+          return { ok: true, execution: data.execution };
+        }
+        const err = data?.error || 'Nie udało się wykonać polecenia przez Subagenta Nikola Mitek.';
+        setErrorMessage(err);
+        return { ok: false, execution: data?.execution, error: err };
+      } catch {
+        const err = 'Błąd komunikacji z silnikiem Subagenta Nikola Mitek.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } finally {
+        setSubagentBusy(false);
+      }
+    },
+    [flashNotice]
+  );
+
   return {
     state,
     clientId,
@@ -1134,6 +1229,8 @@ export function useLiveTransmission(): LiveTransmissionApi {
     proactiveBusy,
     githubSyncing,
     raidBusy,
+    subagentStatus,
+    subagentBusy,
     syncNotice,
     errorMessage,
     clearError: () => setErrorMessage(null),
@@ -1166,5 +1263,7 @@ export function useLiveTransmission(): LiveTransmissionApi {
     updateRaidVmNode,
     saveSnapshot,
     deleteSnapshot,
+    refreshSubagentStatus,
+    executeSubagentCommand,
   };
 }

@@ -76,11 +76,13 @@ import {
 } from './src/core/nikolaChat.ts';
 import {
   ALLOWED_PROJECT_COMMANDS,
+  executeSubagentToolCall,
   getSubagentQuotaStatus,
   NIKOLA_SUBAGENT_ID,
   NIKOLA_SUBAGENT_MODEL_PRIMARY,
   NIKOLA_SUBAGENT_TOOL_NAMES,
   runNikolaProjectSubagent,
+  runNikolaSubagentDirectCommand,
 } from './src/core/nikolaProjectSubagent.ts';
 import { executeRealKernelRootCommand } from './src/core/kernelRootExecutor.ts';
 import { readRealHostTelemetry } from './src/core/realHostTelemetry.ts';
@@ -118,6 +120,9 @@ import type {
   DoubleVpnPatch,
   FleetCommandRequest,
   FleetScanRequest,
+  SubagentCommandExecutionRecord,
+  SubagentNikolaStatusPayload,
+  SubagentToolCallRecord,
   VllmHybridPatch,
   VmPowerAction,
   VmResourcePatch,
@@ -188,6 +193,39 @@ let subagentTotalExecutions = 0;
 let subagentLastExecutedAt: string | null = null;
 let subagentLastModel: string = NIKOLA_SUBAGENT_MODEL_PRIMARY;
 let subagentLastToolCount = 0;
+let subagentRecentExecutions: SubagentCommandExecutionRecord[] = [];
+
+function recordSubagentExecution(record: SubagentCommandExecutionRecord): void {
+  subagentTotalExecutions += 1;
+  subagentLastExecutedAt = record.ts;
+  subagentLastModel = record.model;
+  subagentLastToolCount = record.toolCalls.length;
+  subagentRecentExecutions = [record, ...subagentRecentExecutions].slice(0, 30);
+}
+
+function buildSubagentStatusPayload(state: VmTransmissionState): SubagentNikolaStatusPayload {
+  const quota = getSubagentQuotaStatus();
+  return {
+    id: NIKOLA_SUBAGENT_ID,
+    displayName: 'Subagent Nikola Mitek',
+    active: Boolean(process.env.GEMINI_API_KEY?.trim()) && !state.localLockdown.active,
+    geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    airGapBlocked: state.localLockdown.active,
+    kernelUnlocked: Boolean(state.kernelRoot?.unlocked),
+    kernelMode: state.kernelRoot?.mode ?? 'UNRESTRICTED_KERNEL_ROOT',
+    proactiveEnabled: true,
+    model: quota.preferredModel || subagentLastModel,
+    lastUsedModel: subagentLastModel,
+    quotaCooldowns: quota.cooldowns,
+    workspaceName: path.basename(process.cwd()),
+    tools: [...NIKOLA_SUBAGENT_TOOL_NAMES],
+    allowedCommands: [...ALLOWED_PROJECT_COMMANDS, '* (UNRESTRICTED_KERNEL_ROOT)'],
+    totalExecutions: subagentTotalExecutions,
+    lastExecutedAt: subagentLastExecutedAt,
+    lastToolCount: subagentLastToolCount,
+    recentExecutions: subagentRecentExecutions,
+  };
+}
 
 const serverNikolaLlmGenerator: LiveLlmReplyGenerator = async ({
   isFallback,
@@ -228,10 +266,18 @@ const serverNikolaLlmGenerator: LiveLlmReplyGenerator = async ({
     return { ok: false, error: result.error };
   }
 
-  subagentTotalExecutions += 1;
-  subagentLastExecutedAt = new Date().toISOString();
-  subagentLastModel = result.modelUsed;
-  subagentLastToolCount = result.subagentMeta.toolCalls.length;
+  recordSubagentExecution({
+    id: `subexec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    ts: new Date().toISOString(),
+    command: rootCommand ? `/root ${rootCommand}` : userText.slice(0, 220),
+    mode: 'ai-agent',
+    status: 'ok',
+    model: result.modelUsed,
+    rounds: result.subagentMeta.rounds,
+    latencyMs: result.latencyMs,
+    output: result.text,
+    toolCalls: result.subagentMeta.toolCalls,
+  });
 
   return {
     ok: true,
@@ -1629,27 +1675,9 @@ async function startServer(): Promise<void> {
   });
 
   app.get('/api/subagent/nikola/status', (_req, res) => {
-    const quota = getSubagentQuotaStatus();
     res.json({
       ok: true,
-      subagent: {
-        id: NIKOLA_SUBAGENT_ID,
-        active: Boolean(process.env.GEMINI_API_KEY?.trim()) && !vmState.localLockdown.active,
-        geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()),
-        airGapBlocked: vmState.localLockdown.active,
-        kernelUnlocked: Boolean(vmState.kernelRoot?.unlocked),
-        kernelMode: vmState.kernelRoot?.mode ?? 'UNRESTRICTED_KERNEL_ROOT',
-        proactiveEnabled: true,
-        model: quota.preferredModel || subagentLastModel,
-        lastUsedModel: subagentLastModel,
-        quotaCooldowns: quota.cooldowns,
-        workspaceName: path.basename(process.cwd()),
-        tools: [...NIKOLA_SUBAGENT_TOOL_NAMES],
-        allowedCommands: [...ALLOWED_PROJECT_COMMANDS, '* (UNRESTRICTED_KERNEL_ROOT)'],
-        totalExecutions: subagentTotalExecutions,
-        lastExecutedAt: subagentLastExecutedAt,
-        lastToolCount: subagentLastToolCount,
-      },
+      subagent: buildSubagentStatusPayload(vmState),
     });
   });
 
@@ -1663,37 +1691,200 @@ async function startServer(): Promise<void> {
       return;
     }
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const command = typeof body.command === 'string' ? body.command.trim() : typeof body.text === 'string' ? body.text.trim() : '';
-    if (!command) {
+    const rawCommand =
+      typeof body.command === 'string'
+        ? body.command.trim()
+        : typeof body.text === 'string'
+          ? body.text.trim()
+          : '';
+    if (!rawCommand) {
       res.status(400).json({ ok: false, error: 'Podaj polecenie w polu "command".' });
       return;
     }
-    const result = await processNikolaChatMessage(
-      vmState,
-      {
-        text: command,
-        operatorName: typeof body.operatorName === 'string' ? body.operatorName : 'Operator',
-        runAsRoot: Boolean(body.runAsRoot),
-      },
-      {
-        env: readServerVllmEnv(vmState.localLockdown.active),
-        llmGenerator: serverNikolaLlmGenerator,
-        kernelExecutor: serverKernelExecutor,
+
+    const runAsRoot = Boolean(body.runAsRoot);
+    const postToChat = Boolean(body.postToChat);
+    const requestedMode: 'auto' | 'ai' | 'direct' =
+      body.mode === 'ai' || body.mode === 'direct' ? body.mode : 'auto';
+    const effectiveCommand =
+      runAsRoot && !/^\/root\s+/i.test(rawCommand) ? `/root ${rawCommand}` : rawCommand;
+
+    const toolCtx = {
+      workspaceRoot: process.cwd(),
+      state: vmState,
+      getVllmEnv: readServerVllmEnv,
+      getHyperspaceMcpEnv: readRealHyperspaceMcpEnv,
+      getLucyMcpEnv: readRealLucyMcpEnv,
+    };
+
+    const nowIso = new Date().toISOString();
+    let execution: SubagentCommandExecutionRecord | null = null;
+    let nextState = vmState;
+
+    const finalizeAndRespond = () => {
+      if (!execution) {
+        res.status(500).json({ ok: false, error: 'Brak wyniku wykonania Subagenta Nikola Mitek.' });
+        return;
       }
-    );
-    if (!result.ok) {
-      res.status(400).json({ ok: false, error: result.error, state: vmState });
+      if (nextState !== vmState) {
+        vmState = nextState;
+        persistEarthModuleManifestOnDisk(vmState, nowIso);
+      }
+      if (postToChat) {
+        vmState = appendProactiveNikolaMessage(vmState, {
+          text: `[Subagent Nikola Mitek · ${execution.mode === 'ai-agent' ? 'Agent AI' : 'Narzędzie bezpośrednie'}]\nPolecenie: \`${execution.command}\`\n\n${execution.output}`,
+          trigger: 'operator_init',
+          modelUsed: execution.model,
+          latencyMs: execution.latencyMs,
+        });
+      }
+      recordSubagentExecution(execution);
+      schedulePersist();
+      broadcastWs({ type: 'vm:state', state: vmState });
+      res.json({
+        ok: execution.status === 'ok',
+        ...(execution.status === 'error' ? { error: execution.output } : {}),
+        execution,
+        subagent: buildSubagentStatusPayload(vmState),
+        state: vmState,
+      });
+    };
+
+    // 1) Direct deterministic command processor (for 'direct' mode, or 'auto' when command matches)
+    if (requestedMode === 'direct' || requestedMode === 'auto') {
+      const direct = await runNikolaSubagentDirectCommand(effectiveCommand, toolCtx);
+      if (direct.matched) {
+        nextState = direct.updatedState;
+        execution = {
+          id: `subexec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          ts: nowIso,
+          command: effectiveCommand,
+          mode: 'direct-tool',
+          status: direct.ok ? 'ok' : 'error',
+          model: 'nikola-direct-tool-engine',
+          rounds: 1,
+          latencyMs: direct.latencyMs,
+          output: direct.text,
+          toolCalls: direct.toolCalls,
+        };
+        finalizeAndRespond();
+        return;
+      }
+
+      if (requestedMode === 'direct') {
+        const t0 = Date.now();
+        const shellRes = await executeSubagentToolCall(
+          'project_run_command',
+          { command: effectiveCommand },
+          toolCtx
+        );
+        const durationMs = Math.max(1, Date.now() - t0);
+        const toolRec: SubagentToolCallRecord = {
+          id: `direct-cmd-${Date.now().toString(36)}`,
+          toolName: 'project_run_command',
+          argsSummary: `command="${effectiveCommand.slice(0, 80)}"`,
+          status: shellRes.ok ? 'ok' : 'error',
+          durationMs,
+          outputPreview: shellRes.outputPreview,
+        };
+        const stdout = typeof shellRes.output.stdout === 'string' ? shellRes.output.stdout : '';
+        const stderr = typeof shellRes.output.stderr === 'string' ? shellRes.output.stderr : '';
+        nextState = shellRes.updatedState ?? vmState;
+        execution = {
+          id: `subexec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          ts: nowIso,
+          command: effectiveCommand,
+          mode: 'direct-tool',
+          status: shellRes.ok ? 'ok' : 'error',
+          model: 'nikola-direct-tool-engine',
+          rounds: 1,
+          latencyMs: durationMs,
+          output: `${shellRes.outputPreview}\n\`\`\`\n${stdout}${stderr ? `\n[stderr]\n${stderr}` : ''}\n\`\`\``,
+          toolCalls: [toolRec],
+        };
+        finalizeAndRespond();
+        return;
+      }
+    }
+
+    // 2) Full @google/genai Function-Calling Subagent Nikola Mitek
+    if (vmState.localLockdown.active) {
+      res.status(409).json({
+        ok: false,
+        error:
+          'Tryb AIR-GAP (Flota lokalnie) blokuje zewnętrzny model AI. Przełącz tryb na "Bezpośredni" lub użyj komend ls / read / search / host_info / /root.',
+        subagent: buildSubagentStatusPayload(vmState),
+        state: vmState,
+      });
       return;
     }
-    vmState = result.state;
-    schedulePersist();
-    broadcastWs({ type: 'vm:state', state: vmState });
-    res.json({
-      ok: true,
-      reply: result.replyMessage,
-      subagentMeta: result.replyMessage.subagentMeta ?? null,
+
+    const ai = getServerGenAi();
+    if (!ai) {
+      res.status(503).json({
+        ok: false,
+        error:
+          'Brak skonfigurowanego klucza GEMINI_API_KEY po stronie serwera. Użyj trybu "Bezpośredni" dla narzędzi lokalnych lub sprawdź Settings > Secrets.',
+        subagent: buildSubagentStatusPayload(vmState),
+        state: vmState,
+      });
+      return;
+    }
+
+    const aiResult = await runNikolaProjectSubagent({
+      ai,
+      workspaceRoot: process.cwd(),
       state: vmState,
+      userText: effectiveCommand,
+      rootCommand: runAsRoot ? rawCommand : null,
+      rootOutput: null,
+      attachments: [],
+      history: vmState.chatMessages.slice(-8),
+      isFallback: false,
+      forceTools: true,
+      getVllmEnv: readServerVllmEnv,
+      getHyperspaceMcpEnv: readRealHyperspaceMcpEnv,
+      getLucyMcpEnv: readRealLucyMcpEnv,
     });
+
+    if (!aiResult.ok) {
+      const errExecution: SubagentCommandExecutionRecord = {
+        id: `subexec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        ts: nowIso,
+        command: effectiveCommand,
+        mode: 'ai-agent',
+        status: 'error',
+        model: subagentLastModel,
+        rounds: 1,
+        latencyMs: 1,
+        output: aiResult.error,
+        toolCalls: [],
+      };
+      recordSubagentExecution(errExecution);
+      res.status(502).json({
+        ok: false,
+        error: aiResult.error,
+        execution: errExecution,
+        subagent: buildSubagentStatusPayload(vmState),
+        state: vmState,
+      });
+      return;
+    }
+
+    nextState = aiResult.updatedState;
+    execution = {
+      id: `subexec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      ts: nowIso,
+      command: effectiveCommand,
+      mode: 'ai-agent',
+      status: 'ok',
+      model: aiResult.modelUsed,
+      rounds: aiResult.subagentMeta.rounds,
+      latencyMs: aiResult.latencyMs,
+      output: aiResult.text,
+      toolCalls: aiResult.subagentMeta.toolCalls,
+    };
+    finalizeAndRespond();
   });
 
   app.post('/api/chat/clear', (_req, res) => {

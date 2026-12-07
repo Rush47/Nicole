@@ -18,9 +18,9 @@
       "quantum_qmesh (768.25 THz · Lucy_01..10000 Q-Mesh)",
       "tachyon_sos_beacon (1024.00 THz · ALL-BANDS Emergency SOS)"
     ],
-    "broadcasts_sent": 0,
-    "last_broadcast_at": null
+    "broadcasts_sent": 1,
+    "last_broadcast_at": "2026-12-07T12:37:25.711Z"
   },
   "raid1_parity": "[UU] 100%",
-  "synced_at": "2026-12-07T12:36:51.144Z"
+  "synced_at": "2026-12-07T12:51:50.015Z"
 }

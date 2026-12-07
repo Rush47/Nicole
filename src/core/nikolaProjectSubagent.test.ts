@@ -154,6 +154,42 @@ describe('Nikola AI Studio Project Subagent Tools & Security Boundaries', () => 
       );
       assert.equal(lockdownRes.ok, true);
       assert.equal(lockdownRes.updatedState?.localLockdown.active, true);
+
+      // Direct command processor for Subagent Nikola Mitek
+      const { runNikolaSubagentDirectCommand } = await import('./nikolaProjectSubagent.ts');
+      const lsRes = await runNikolaSubagentDirectCommand('ls src', ctx);
+      assert.equal(lsRes.matched, true);
+      assert.equal(lsRes.ok, true);
+      assert.ok(lsRes.text.includes('src/hello.ts'));
+      assert.equal(lsRes.toolCalls[0].toolName, 'project_list_files');
+
+      const readRes = await runNikolaSubagentDirectCommand('read src/hello.ts', ctx);
+      assert.equal(readRes.matched, true);
+      assert.equal(readRes.ok, true);
+      assert.ok(readRes.text.includes('Witaj w AI Studio'));
+
+      const envBlocked = await runNikolaSubagentDirectCommand('read .env', ctx);
+      assert.equal(envBlocked.matched, true);
+      assert.equal(envBlocked.ok, false);
+
+      const searchRes = await runNikolaSubagentDirectCommand('search AI Studio', ctx);
+      assert.equal(searchRes.matched, true);
+      assert.equal(searchRes.ok, true);
+      assert.ok(searchRes.text.includes('src/hello.ts'));
+
+      const syncRes = await runNikolaSubagentDirectCommand('sync_system', ctx);
+      assert.equal(syncRes.matched, true);
+      assert.equal(syncRes.ok, true);
+      assert.equal(syncRes.updatedState.hyperspace.earthModule?.relayCallsign, 'EARTH-MOD-01');
+
+      const alarmRes = await runNikolaSubagentDirectCommand('alarm Test SOS z subagenta', {
+        ...ctx,
+        state: syncRes.updatedState,
+      });
+      assert.equal(alarmRes.matched, true);
+      assert.equal(alarmRes.ok, true);
+      assert.ok(alarmRes.text.includes('ALARM GLOBALNY'));
+      assert.equal(alarmRes.updatedState.hyperspace.earthModule?.emergencyBroadcastsSent, 1);
     } finally {
       fs.rmSync(ws, { recursive: true, force: true });
     }

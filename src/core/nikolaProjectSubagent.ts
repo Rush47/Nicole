@@ -18,7 +18,11 @@ import type {
   VmTransmissionState,
 } from '../types/transmission';
 import { runFleetSensorScan } from './fleetSolarMap';
-import { syncHyperspaceFromRealMcp } from './hyperspaceChannel';
+import {
+  broadcastGlobalEmergencyHyperspace,
+  syncHyperspaceFromRealMcp,
+  syncHyperspaceWithMitek1RealTelemetry,
+} from './hyperspaceChannel';
 import { setLocalFleetLockdown } from './localFleetLockdown';
 import { pollLucyFlagshipInfrastructure } from './lucyInfraNotifications';
 import { readRealHostTelemetry } from './realHostTelemetry';
@@ -26,7 +30,7 @@ import {
   executeRealKernelRootCommand,
   isCatastrophicKernelCommand,
 } from './kernelRootExecutor';
-import { unlockSystemAndKernel } from './vmEngine';
+import { synchronizeSystemState, unlockSystemAndKernel } from './vmEngine';
 import type { ServerVllmEnvEndpoints } from './vllmHybrid';
 
 const execFileAsync = promisify(execFile);
@@ -237,14 +241,18 @@ export const NIKOLA_SUBAGENT_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'project_system_action',
     description:
-      'Wykonuje realną akcję na żywym stanie aplikacji w AI Studio: "get_live_state", "unlock_system", "toggle_local_lockdown", "scan_hyperspace", "poll_lucy", "scan_fleet".',
+      'Wykonuje realną akcję na żywym stanie aplikacji w AI Studio: "get_live_state", "sync_system", "emergency_broadcast", "unlock_system", "toggle_local_lockdown", "scan_hyperspace", "poll_lucy", "scan_fleet".',
     parameters: {
       type: Type.OBJECT,
       properties: {
         action: {
           type: Type.STRING,
           description:
-            'Akcja: "get_live_state", "unlock_system", "toggle_local_lockdown", "scan_hyperspace", "poll_lucy", "scan_fleet".',
+            'Akcja: "get_live_state", "sync_system", "emergency_broadcast", "unlock_system", "toggle_local_lockdown", "scan_hyperspace", "poll_lucy", "scan_fleet".',
+        },
+        message: {
+          type: Type.STRING,
+          description: 'Treść globalnej transmisji alarmowej dla akcji "emergency_broadcast" lub powód synchronizacji dla "sync_system".',
         },
         lockdownActive: {
           type: Type.BOOLEAN,
@@ -954,6 +962,64 @@ export async function executeSubagentToolCall(
         };
       }
 
+      if (action === 'sync_system') {
+        const reason =
+          typeof args.message === 'string' && args.message.trim()
+            ? args.message.trim().slice(0, 120)
+            : 'Synchronizacja systemu + Moduł Ziemia przez Subagenta Nikola Mitek';
+        const nowIso = new Date().toISOString();
+        const syncedBase = synchronizeSystemState(ctx.state, reason, nowIso);
+        const withHs = syncHyperspaceWithMitek1RealTelemetry(syncedBase, nowIso);
+        return {
+          ok: true,
+          output: {
+            ok: true,
+            syncRevision: withHs.syncRevision,
+            earthModule: withHs.hyperspace.earthModule,
+            activeEngine: withHs.vllmHybrid.primary.vllmModel,
+            transmissionsCount: withHs.hyperspace.transmissions.length,
+          },
+          outputPreview: `Zsynchronizowano system (rewizja #${withHs.syncRevision}, Moduł Ziemia: ${withHs.hyperspace.earthModule?.status ?? 'ONLINE_SYNCED'}, pasm: ${withHs.hyperspace.transmissions.length})`,
+          updatedState: withHs,
+        };
+      }
+
+      if (action === 'emergency_broadcast') {
+        const msg =
+          typeof args.message === 'string' && args.message.trim()
+            ? args.message.trim()
+            : 'ALARM GLOBALNY SOS nadany przez Subagenta Nikola Mitek (AI Studio · Moduł Ziemia ALL-BANDS).';
+        const hsEnv = ctx.getHyperspaceMcpEnv(false);
+        const res = await broadcastGlobalEmergencyHyperspace(
+          ctx.state,
+          {
+            message: msg,
+            severity: 'distress',
+            preferredCarrier: 'auto_any',
+            emergencyOverride: true,
+          },
+          { ...hsEnv, fetchImpl: ctx.fetchImpl }
+        );
+        if (!res.ok) {
+          return {
+            ok: false,
+            output: { ok: false, error: res.error },
+            outputPreview: res.error,
+          };
+        }
+        return {
+          ok: true,
+          output: {
+            ok: true,
+            callsign: res.broadcast.callsign,
+            carriersDelivered: res.broadcast.carriersDelivered,
+            carriers: res.broadcast.carriers.map((c) => `${c.label}: ${c.status}`),
+          },
+          outputPreview: `Nadano ALARM GLOBALNY (${res.broadcast.callsign}): ${res.broadcast.carriersDelivered} nośne DELIVERED`,
+          updatedState: res.state,
+        };
+      }
+
       if (action === 'scan_fleet') {
         const vllmEnv = ctx.getVllmEnv(ctx.state.localLockdown.active);
         const res = await runFleetSensorScan(
@@ -978,7 +1044,7 @@ export async function executeSubagentToolCall(
       return {
         ok: false,
         output: {
-          error: `Nieznana akcja systemowa "${action}". Dostępne: get_live_state, toggle_local_lockdown, scan_hyperspace, poll_lucy, scan_fleet.`,
+          error: `Nieznana akcja systemowa "${action}". Dostępne: get_live_state, sync_system, emergency_broadcast, unlock_system, toggle_local_lockdown, scan_hyperspace, poll_lucy, scan_fleet.`,
         },
         outputPreview: `Nieznana akcja "${action}"`,
       };
@@ -1023,10 +1089,138 @@ export type RunNikolaSubagentResult =
       error: string;
     };
 
+export interface DirectSubagentCommandResult {
+  matched: boolean;
+  ok: boolean;
+  text: string;
+  latencyMs: number;
+  toolCalls: SubagentToolCallRecord[];
+  updatedState: VmTransmissionState;
+}
+
+/**
+ * Deterministic direct command processor for Subagent Nikola Mitek in AI Studio.
+ * Handles explicit project/system/root commands immediately with full tool-call proof of work.
+ */
+export async function runNikolaSubagentDirectCommand(
+  rawCommand: string,
+  ctx: SubagentToolContext
+): Promise<DirectSubagentCommandResult> {
+  const startedAt = Date.now();
+  const trimmed = (rawCommand || '').trim();
+  if (!trimmed) {
+    return {
+      matched: false,
+      ok: false,
+      text: '',
+      latencyMs: 1,
+      toolCalls: [],
+      updatedState: ctx.state,
+    };
+  }
+
+  let toolName: string | null = null;
+  let toolArgs: Record<string, unknown> = {};
+
+  if (/^\/root\s+/i.test(trimmed)) {
+    toolName = 'project_run_command';
+    toolArgs = { command: trimmed.replace(/^\/root\s+/i, '').trim() };
+  } else if (/^(ls|files|pokaż pliki|lista plików)(\s+(.+))?$/i.test(trimmed)) {
+    const match = trimmed.match(/^(?:ls|files|pokaż pliki|lista plików)(?:\s+(.+))?$/i);
+    toolName = 'project_list_files';
+    toolArgs = { directory: (match?.[1] || '.').trim(), recursive: true };
+  } else if (/^(read|cat|odczytaj|przeczytaj)\s+(.+)$/i.test(trimmed)) {
+    const match = trimmed.match(/^(?:read|cat|odczytaj|przeczytaj)\s+(.+)$/i);
+    toolName = 'project_read_file';
+    toolArgs = { filePath: (match?.[1] || '').trim() };
+  } else if (/^(search|grep|szukaj|znajdź)\s+(.+)$/i.test(trimmed)) {
+    const match = trimmed.match(/^(?:search|grep|szukaj|znajdź)\s+(.+)$/i);
+    toolName = 'project_search_code';
+    toolArgs = { query: (match?.[1] || '').trim().replace(/^["']|["']$/g, '') };
+  } else if (
+    /^(host_info|typecheck|tsc|test|build|git_status|git_log|list_endpoints)$/i.test(trimmed)
+  ) {
+    const normalized = trimmed.toLowerCase() === 'tsc' ? 'typecheck' : trimmed.toLowerCase();
+    toolName = 'project_run_command';
+    toolArgs = { command: normalized };
+  } else if (/^(status|get_live_state|stan systemu)$/i.test(trimmed)) {
+    toolName = 'project_system_action';
+    toolArgs = { action: 'get_live_state' };
+  } else if (/^(sync|sync_system|synchronizuj|synchronizuj system)(\s+(.+))?$/i.test(trimmed)) {
+    const match = trimmed.match(/^(?:sync|sync_system|synchronizuj|synchronizuj system)(?:\s+(.+))?$/i);
+    toolName = 'project_system_action';
+    toolArgs = { action: 'sync_system', message: (match?.[1] || '').trim() };
+  } else if (/^(alarm|sos|emergency_broadcast)(\s+(.+))?$/i.test(trimmed)) {
+    const match = trimmed.match(/^(?:alarm|sos|emergency_broadcast)(?:\s+(.+))?$/i);
+    toolName = 'project_system_action';
+    toolArgs = { action: 'emergency_broadcast', message: (match?.[1] || '').trim() };
+  } else if (/^(scan_hyperspace|poll_lucy|scan_fleet|unlock_system)$/i.test(trimmed)) {
+    toolName = 'project_system_action';
+    toolArgs = { action: trimmed.toLowerCase() };
+  }
+
+  if (!toolName) {
+    return {
+      matched: false,
+      ok: false,
+      text: '',
+      latencyMs: Math.max(1, Date.now() - startedAt),
+      toolCalls: [],
+      updatedState: ctx.state,
+    };
+  }
+
+  const t0 = Date.now();
+  const res = await executeSubagentToolCall(toolName, toolArgs, ctx);
+  const durationMs = Math.max(1, Date.now() - t0);
+  const toolRecord: SubagentToolCallRecord = {
+    id: `direct-${Date.now().toString(36)}`,
+    toolName,
+    argsSummary: summarizeArgs(toolArgs),
+    status: res.ok ? 'ok' : 'error',
+    durationMs,
+    outputPreview: res.outputPreview,
+  };
+
+  let formattedBody = '';
+  if (toolName === 'project_read_file' && typeof res.output.content === 'string') {
+    formattedBody = `Plik \`${res.output.filePath}\` (linie ${res.output.startLine}–${res.output.endLine} / ${res.output.totalLines}):\n\`\`\`\n${res.output.content}\n\`\`\``;
+  } else if (toolName === 'project_run_command') {
+    const stdout = typeof res.output.stdout === 'string' ? res.output.stdout : '';
+    const stderr = typeof res.output.stderr === 'string' ? res.output.stderr : '';
+    formattedBody = `${res.outputPreview}\n\`\`\`\n${stdout}${stderr ? `\n[stderr]\n${stderr}` : ''}\n\`\`\``;
+  } else if (toolName === 'project_list_files' && Array.isArray(res.output.entries)) {
+    const list = (res.output.entries as Array<{ path: string; kind: string }>)
+      .slice(0, 60)
+      .map((e) => `${e.kind === 'dir' ? '[DIR]' : '     '} ${e.path}`)
+      .join('\n');
+    formattedBody = `${res.outputPreview}\n\`\`\`\n${list}\n\`\`\``;
+  } else if (toolName === 'project_search_code' && Array.isArray(res.output.matches)) {
+    const matches = (res.output.matches as Array<{ file: string; line: number; text: string }>)
+      .slice(0, 30)
+      .map((m) => `${m.file}:${m.line}  ${m.text}`)
+      .join('\n');
+    formattedBody = `${res.outputPreview}\n\`\`\`\n${matches || '(brak trafień)'}\n\`\`\``;
+  } else {
+    formattedBody = `${res.outputPreview}\n\`\`\`json\n${JSON.stringify(res.output, null, 2).slice(0, 3500)}\n\`\`\``;
+  }
+
+  return {
+    matched: true,
+    ok: res.ok,
+    text: formattedBody,
+    latencyMs: Math.max(1, Date.now() - startedAt),
+    toolCalls: [toolRecord],
+    updatedState: res.updatedState ?? ctx.state,
+  };
+}
+
 export function shouldEnableSubagentTools(
   userText: string,
-  rootCommand: string | null
+  rootCommand: string | null,
+  forceTools = false
 ): boolean {
+  if (forceTools) return true;
   if (rootCommand && rootCommand.trim().length > 0) {
     return true;
   }
@@ -1036,12 +1230,12 @@ export function shouldEnableSubagentTools(
   const toolTriggerPatterns = [
     /^\/root\b/,
     /^sudo\b/,
-    /\b(package\.json|server\.ts|tsconfig|readme\.md|vm-manifest\.json|shadow-si-state\.json)\b/,
+    /\b(package\.json|server\.ts|tsconfig|readme\.md|vm-manifest\.json|shadow-si-state\.json|earth_module_manifest\.json|mitek_1_manifest\.json)\b/,
     /\b(src\/|data\/|docs\/|linux_shadow_si_vm\/)/,
     /\b(project_list_files|project_read_file|project_search_code|project_write_file|project_run_command|project_system_action)\b/,
-    /\b(odczytaj plik|przeczytaj plik|zapisz plik|utwórz plik|edytuj plik|lista plików|wyszukaj w kodzie|przeszukaj kod)\b/,
-    /\b(uruchom test|uruchom build|typecheck|tsc|git status|git log|uname -a|ps aux|df -h|free -h|ls -la|cat \/proc)\b/,
-    /\b(skanuj flot|skanuj hiperprzestrze|odblokuj system|blokada air-gap)\b/,
+    /\b(odczytaj plik|przeczytaj plik|zapisz plik|utwórz plik|edytuj plik|lista plików|wyszukaj w kodzie|przeszukaj kod|pokaż pliki|struktura projektu|sprawdź projekt)\b/,
+    /\b(uruchom test|uruchom build|typecheck|tsc|lint|git status|git log|uname -a|ps aux|df -h|free -h|ls -la|cat \/proc)\b/,
+    /\b(skanuj flot|skanuj hiperprzestrze|odblokuj system|blokada air-gap|moduł ziemia|alarm globalny|nadaj alarm|synchronizuj system|subagent)\b/,
   ];
 
   return toolTriggerPatterns.some((re) => re.test(lower));
@@ -1104,12 +1298,16 @@ function buildSubagentSystemInstruction(
 }
 
 export async function runNikolaProjectSubagent(
-  input: RunNikolaSubagentInput
+  input: RunNikolaSubagentInput & { forceTools?: boolean }
 ): Promise<RunNikolaSubagentResult> {
   const startedAt = Date.now();
   let workingState = input.state;
 
-  const enableTools = shouldEnableSubagentTools(input.userText, input.rootCommand);
+  const enableTools = shouldEnableSubagentTools(
+    input.userText,
+    input.rootCommand,
+    Boolean(input.forceTools)
+  );
   const systemInstruction = buildSubagentSystemInstruction(
     workingState,
     input.isFallback,

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Camera,
@@ -334,6 +334,109 @@ const InteractiveChartWidget: React.FC<{
   );
 };
 
+interface NikolaChatComposerProps {
+  vpnActive: boolean;
+  chatSending: boolean;
+  runAsRoot: boolean;
+  cwd: string;
+  hasPendingAttachments: boolean;
+  onSubmitText: (text: string) => Promise<void>;
+  onPasteFiles: (files: File[]) => void;
+}
+
+const NikolaChatComposer: React.FC<NikolaChatComposerProps> = memo(
+  ({
+    vpnActive,
+    chatSending,
+    runAsRoot,
+    cwd,
+    hasPendingAttachments,
+    onSubmitText,
+    onPasteFiles,
+  }) => {
+    const [inputText, setInputText] = useState('');
+    const [lastSent, setLastSent] = useState<string>('');
+    const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+    const resizeTextarea = useCallback(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.style.height = 'auto';
+      const nextHeight = Math.min(180, Math.max(48, el.scrollHeight));
+      el.style.height = `${nextHeight}px`;
+    }, []);
+
+    useEffect(() => {
+      resizeTextarea();
+    }, [inputText, resizeTextarea]);
+
+    const submitNow = useCallback(async () => {
+      const raw = inputText.trim();
+      if ((!raw && !hasPendingAttachments) || chatSending || !vpnActive) return;
+      if (raw) {
+        setLastSent(raw);
+      }
+      setInputText('');
+      await onSubmitText(raw);
+      window.requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+      });
+    }, [chatSending, hasPendingAttachments, inputText, onSubmitText, vpnActive]);
+
+    return (
+      <div className="flex items-stretch gap-2.5">
+        <label htmlFor="nikola-chat-input" className="sr-only">
+          Wiadomość do Nikoli lub polecenie root na Linux_Shadow_SI_VM
+        </label>
+        <textarea
+          ref={textareaRef}
+          id="nikola-chat-input"
+          data-testid="nikola-chat-input"
+          rows={2}
+          value={inputText}
+          disabled={!vpnActive}
+          autoComplete="off"
+          spellCheck={!runAsRoot}
+          onChange={(e) => setInputText(e.target.value)}
+          onPaste={(e) => {
+            const files = Array.from(e.clipboardData.files || []);
+            if (files.length > 0) {
+              e.preventDefault();
+              onPasteFiles(files);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+              e.preventDefault();
+              void submitNow();
+            } else if (e.key === 'ArrowUp' && !inputText && lastSent) {
+              e.preventDefault();
+              setInputText(lastSent);
+            }
+          }}
+          placeholder={
+            runAsRoot
+              ? `root@Linux_Shadow_SI_VM:${cwd}# każde polecenie Linux, bash lub zadanie /root (np. cat /proc/version, ls -la data/)...`
+              : 'Wydaj polecenie /root lub porozmawiaj z Subagentem Nikolą w AI Studio (np. /root uname -a, przeanalizuj data/, włącz tryb proaktywny)...'
+          }
+          className="flex-1 min-h-[48px] max-h-[180px] px-3.5 py-2.5 text-sm font-mono bg-[#07090e] border border-slate-700 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400 resize-none disabled:opacity-50 transition-colors"
+        />
+        <button
+          type="button"
+          data-testid="nikola-chat-send-btn"
+          onClick={() => void submitNow()}
+          disabled={!vpnActive || chatSending || (!inputText.trim() && !hasPendingAttachments)}
+          className="inline-flex items-center justify-center gap-2 px-5 bg-cyan-500 text-slate-950 font-medium text-sm hover:bg-cyan-400 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Send className="w-4 h-4" />
+          Wyślij
+        </button>
+      </div>
+    );
+  }
+);
+NikolaChatComposer.displayName = 'NikolaChatComposer';
+
 export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
   state,
   chatSending,
@@ -353,7 +456,6 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
   onUnlockSystem,
   onUpdateVllmHybrid,
 }) => {
-  const [inputText, setInputText] = useState('');
   const [runAsRoot, setRunAsRoot] = useState(false);
   const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
@@ -483,33 +585,51 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
     ]);
   };
 
-  const handleSend = async (overrideText?: string, forceRootOverride?: boolean) => {
-    const raw = (overrideText ?? inputText).trim();
-    if ((!raw && pendingAttachments.length === 0) || chatSending || !vpnActive) return;
+  const handleSend = useCallback(
+    async (overrideText?: string, forceRootOverride?: boolean) => {
+      const raw = (overrideText ?? '').trim();
+      if ((!raw && pendingAttachments.length === 0) || chatSending || !vpnActive) return;
 
-    const attachmentsToSend = overrideText ? [] : pendingAttachments;
-    const textToSend = raw || 'Przeanalizuj załączony materiał';
-    if (!overrideText) {
-      setInputText('');
-      setPendingAttachments([]);
-    }
-    setAttachmentError(null);
-    setPendingUserText(textToSend);
-
-    try {
-      const res = await onSendChat({
-        text: textToSend,
-        attachments: attachmentsToSend,
-        operatorName: 'Operator',
-        runAsRoot: forceRootOverride ?? runAsRoot,
-      });
-      if (!res.ok && res.error) {
-        setAttachmentError(res.error);
+      const isQuickPrompt = typeof forceRootOverride === 'boolean';
+      const attachmentsToSend = isQuickPrompt ? [] : pendingAttachments;
+      const textToSend = raw || 'Przeanalizuj załączony materiał';
+      if (!isQuickPrompt) {
+        setPendingAttachments([]);
       }
-    } finally {
-      setPendingUserText(null);
-    }
-  };
+      setAttachmentError(null);
+      setPendingUserText(textToSend);
+
+      try {
+        const res = await onSendChat({
+          text: textToSend,
+          attachments: attachmentsToSend,
+          operatorName: 'Operator',
+          runAsRoot: forceRootOverride ?? runAsRoot,
+        });
+        if (!res.ok && res.error) {
+          setAttachmentError(res.error);
+        }
+      } finally {
+        setPendingUserText(null);
+      }
+    },
+    [chatSending, onSendChat, pendingAttachments, runAsRoot, vpnActive]
+  );
+
+  const handleComposerSubmit = useCallback(
+    async (text: string) => {
+      await handleSend(text);
+    },
+    [handleSend]
+  );
+
+  const handleComposerPasteFiles = useCallback(
+    (files: File[]) => {
+      void ingestFiles(files);
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pendingAttachments]
+  );
 
   const handleWidgetAction = async (action: ChatActionItem) => {
     switch (action.actionType) {
@@ -1478,13 +1598,7 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
         )}
 
         {/* Composer Controls */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void handleSend();
-          }}
-          className="space-y-2.5"
-        >
+        <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -1537,50 +1651,20 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
             </div>
 
             <span className="text-[11px] font-mono text-slate-500">
-              Enter wysyła · Shift+Enter nowa linia · Wklej obraz z schowka (Ctrl+V)
+              Enter wysyła · Shift+Enter nowa linia · ↑ ostatnia wiadomość · Ctrl+V obraz
             </span>
           </div>
 
-          <div className="flex items-stretch gap-2.5">
-            <label htmlFor="nikola-chat-input" className="sr-only">
-              Wiadomość do Nikoli lub polecenie root na Linux_Shadow_SI_VM
-            </label>
-            <textarea
-              id="nikola-chat-input"
-              rows={2}
-              value={inputText}
-              disabled={!vpnActive || chatSending}
-              onChange={(e) => setInputText(e.target.value)}
-              onPaste={(e) => {
-                const files = Array.from(e.clipboardData.files || []);
-                if (files.length > 0) {
-                  e.preventDefault();
-                  void ingestFiles(files);
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleSend();
-                }
-              }}
-              placeholder={
-                runAsRoot
-                  ? `root@Linux_Shadow_SI_VM:${state.kernelRoot?.cwd ?? '~'}# każde polecenie Linux, bash lub zadanie /root (np. cat /proc/version, ls -la data/)...`
-                  : 'Wydaj polecenie /root lub porozmawiaj z Subagentem Nikolą w AI Studio (np. /root uname -a, przeanalizuj data/, włącz tryb proaktywny)...'
-              }
-              className="flex-1 px-3.5 py-2.5 text-sm font-mono bg-[#07090e] border border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 resize-none disabled:opacity-50"
-            />
-            <button
-              type="submit"
-              disabled={!vpnActive || chatSending || (!inputText.trim() && pendingAttachments.length === 0)}
-              className="inline-flex items-center justify-center gap-2 px-5 bg-cyan-500 text-slate-950 font-medium text-sm hover:bg-cyan-400 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Send className="w-4 h-4" />
-              Wyślij
-            </button>
-          </div>
-        </form>
+          <NikolaChatComposer
+            vpnActive={vpnActive}
+            chatSending={chatSending}
+            runAsRoot={runAsRoot}
+            cwd={state.kernelRoot?.cwd ?? '~'}
+            hasPendingAttachments={pendingAttachments.length > 0}
+            onSubmitText={handleComposerSubmit}
+            onPasteFiles={handleComposerPasteFiles}
+          />
+        </div>
       </div>
 
       {/* Image Lightbox Modal */}

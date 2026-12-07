@@ -18,13 +18,15 @@ import { LiveDisplayCanvas } from './components/LiveDisplayCanvas';
 import { NikolaChatPanel } from './components/NikolaChatPanel';
 import { ResourceAllocationPanel } from './components/ResourceAllocationPanel';
 import { SnapshotsLogPanel } from './components/SnapshotsLogPanel';
+import { SubagentNikolaPanel } from './components/SubagentNikolaPanel';
 import { VmConsolePanel } from './components/VmConsolePanel';
 import { useLiveTransmission } from './hooks/useLiveTransmission';
 
-type ActiveView = 'chat' | 'hyperspace' | 'fleet' | 'live' | 'console' | 'connection';
+type ActiveView = 'chat' | 'subagent' | 'hyperspace' | 'fleet' | 'live' | 'console' | 'connection';
 
 const NAV_ITEMS: Array<{ id: ActiveView; label: string }> = [
   { id: 'chat', label: 'Czat Nikola' },
+  { id: 'subagent', label: 'Subagent Nikola' },
   { id: 'hyperspace', label: 'Hiperprzestrzeń' },
   { id: 'fleet', label: 'Flota' },
   { id: 'live', label: 'Transmisja UE 5.6' },
@@ -54,6 +56,8 @@ export default function App() {
     proactiveBusy,
     githubSyncing,
     raidBusy,
+    subagentStatus,
+    subagentBusy,
     syncNotice,
     errorMessage,
     clearError,
@@ -86,6 +90,8 @@ export default function App() {
     updateRaidVmNode,
     saveSnapshot,
     deleteSnapshot,
+    refreshSubagentStatus,
+    executeSubagentCommand,
   } = useLiveTransmission();
 
   const localLockdownActive = Boolean(state.localLockdown?.active);
@@ -157,7 +163,7 @@ export default function App() {
 
           {/* Zone 2: Primary Navigation (Desktop) */}
           <nav
-            className="hidden md:flex items-center gap-4 lg:gap-5"
+            className="hidden md:flex items-center gap-3 lg:gap-4"
             aria-label="Główna nawigacja klienta transmisji"
           >
             {NAV_ITEMS.map((item) => {
@@ -167,7 +173,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveView(item.id)}
-                  className={`relative py-5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`relative py-5 text-[13px] lg:text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     active ? 'text-cyan-400' : 'text-slate-400 hover:text-slate-100'
                   }`}
                 >
@@ -598,6 +604,18 @@ export default function App() {
               await unlockSystem('Odblokowanie systemu i KERNEL /root z Czatu Nikoli');
             }}
             onUpdateVllmHybrid={updateVllmHybrid}
+          />
+        )}
+
+        {/* View 2B: Subagent Nikola Mitek · Przetwarzanie poleceń projektu AI Studio */}
+        {activeView === 'subagent' && (
+          <SubagentNikolaPanel
+            subagentStatus={subagentStatus}
+            subagentBusy={subagentBusy}
+            onRefreshStatus={refreshSubagentStatus}
+            onExecuteCommand={executeSubagentCommand}
+            onOpenChat={() => setActiveView('chat')}
+            onOpenHyperspace={() => setActiveView('hyperspace')}
           />
         )}
 

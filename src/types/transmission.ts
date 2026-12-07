@@ -293,6 +293,40 @@ export interface SubagentExecutionMeta {
   toolCalls: SubagentToolCallRecord[];
 }
 
+export interface SubagentCommandExecutionRecord {
+  id: string;
+  ts: string;
+  command: string;
+  mode: 'ai-agent' | 'direct-tool';
+  status: 'ok' | 'error';
+  model: string;
+  rounds: number;
+  latencyMs: number;
+  output: string;
+  toolCalls: SubagentToolCallRecord[];
+}
+
+export interface SubagentNikolaStatusPayload {
+  id: 'nikola-aistudio-subagent';
+  displayName: string;
+  active: boolean;
+  geminiConfigured: boolean;
+  airGapBlocked: boolean;
+  kernelUnlocked: boolean;
+  kernelMode: string;
+  proactiveEnabled: boolean;
+  model: string;
+  lastUsedModel: string;
+  quotaCooldowns: Array<{ model: string; retryAtIso: string; remainingSec: number }>;
+  workspaceName: string;
+  tools: string[];
+  allowedCommands: string[];
+  totalExecutions: number;
+  lastExecutedAt: string | null;
+  lastToolCount: number;
+  recentExecutions: SubagentCommandExecutionRecord[];
+}
+
 export interface NikolaChatMessage {
   id: string;
   role: ChatRole;
