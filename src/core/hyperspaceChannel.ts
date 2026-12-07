@@ -14,6 +14,7 @@ import type {
 import { applyFleetCommand } from './fleetSolarMap';
 import { ingestLucyInfraNotification } from './lucyInfraNotifications';
 import { callRealMcpTool } from './realMcpBridge';
+import { ensureWorldRestorationState } from './worldRestoration';
 
 export interface RealHyperspaceMcpConfig {
   mcpUrl?: string;
@@ -85,6 +86,7 @@ export function createEarthModuleState(
     lastSyncedAt: nowIso,
     lastEmergencyBroadcastAt: existing?.lastEmergencyBroadcastAt ?? null,
     manifestPath: 'data/earth_module_manifest.json',
+    worldRestoration: ensureWorldRestorationState(existing, nowIso),
   };
 }
 

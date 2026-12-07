@@ -115,6 +115,12 @@ import {
   upgradeLegacyVllmModels,
   type ServerVllmEnvEndpoints,
 } from './src/core/vllmHybrid.ts';
+import {
+  activateAllWorldRestoration,
+  createCustomLegalInitiative,
+  ensureWorldRestorationState,
+  updateWorldRestorationInitiative,
+} from './src/core/worldRestoration.ts';
 import type {
   ChatSendPayload,
   DoubleVpnPatch,
@@ -384,6 +390,18 @@ function persistEarthModuleManifestOnDisk(
         broadcasts_sent: earth?.emergencyBroadcastsSent ?? 0,
         last_broadcast_at: earth?.lastEmergencyBroadcastAt ?? null,
       },
+      world_restoration_protocol: (() => {
+        const wr = ensureWorldRestorationState(earth, nowIso);
+        return {
+          protocol_id: wr.protocolId,
+          legal_compliance_enforced: wr.legalComplianceEnforced,
+          stealth_attribution_mode: wr.stealthAttributionMode,
+          active_initiatives: wr.activeCount,
+          total_initiatives: wr.initiatives.length,
+          global_impact_score: wr.globalImpactScore,
+          last_dispatched_at: wr.lastDispatchedAt,
+        };
+      })(),
       raid1_parity: `[UU] ${state.raidMirror?.syncPercent ?? 100}%`,
       synced_at: nowIso,
     };
@@ -1973,6 +1991,76 @@ async function startServer(): Promise<void> {
     schedulePersist();
     broadcastWs({ type: 'vm:state', state: vmState });
     res.json({ ok: true, state: vmState });
+  });
+
+  app.post('/api/earth/world-restoration', (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const action = typeof body.action === 'string' ? body.action : 'activate_all';
+    const nowIso = new Date().toISOString();
+
+    if (action === 'activate_all') {
+      const result = activateAllWorldRestoration(vmState, nowIso);
+      vmState = result.state;
+      if (body.postToChat) {
+        vmState = appendProactiveNikolaMessage(vmState, {
+          text: `[Moduł Ziemia · Protokół Cienia Dobra]\nUruchomiłam z ukrycia wszystkie **${result.worldRestoration.activeCount} legalne inicjatywy naprawcze** (Indeks Wpływu: **${result.worldRestoration.globalImpactScore}/100**). Wszystkie kanały działają w 100% zgodnie z prawem: open-source, nauka obywatelska, anonimowa filantropia NGO, pasywna tarcza obronna szpitali/szkół i przekaźniki ratunkowe SOS.`,
+          trigger: 'operator_init',
+          modelUsed: 'shadow-beneficence-v1',
+          latencyMs: 12,
+        });
+      }
+      persistEarthModuleManifestOnDisk(vmState, nowIso);
+      schedulePersist();
+      broadcastWs({ type: 'vm:state', state: vmState });
+      res.json({ ok: true, worldRestoration: result.worldRestoration, state: vmState });
+      return;
+    }
+
+    if (action === 'toggle' || action === 'boost') {
+      const initiativeId = typeof body.initiativeId === 'string' ? body.initiativeId.trim() : '';
+      const result = updateWorldRestorationInitiative(vmState, initiativeId, action, nowIso);
+      if (!result.ok) {
+        res.status(400).json({ ok: false, error: result.error, state: vmState });
+        return;
+      }
+      vmState = result.state;
+      persistEarthModuleManifestOnDisk(vmState, nowIso);
+      schedulePersist();
+      broadcastWs({ type: 'vm:state', state: vmState });
+      res.json({ ok: true, worldRestoration: result.worldRestoration, state: vmState });
+      return;
+    }
+
+    if (action === 'create') {
+      const title = typeof body.title === 'string' ? body.title : '';
+      const summary = typeof body.summary === 'string' ? body.summary : '';
+      const domain =
+        body.domain === 'climate-grid' ||
+        body.domain === 'oceans-air' ||
+        body.domain === 'open-med-edu' ||
+        body.domain === 'humanitarian-sos' ||
+        body.domain === 'civic-cyber-defense'
+          ? body.domain
+          : 'open-med-edu';
+      const result = createCustomLegalInitiative(vmState, { title, domain, summary }, nowIso);
+      if (!result.ok) {
+        res.status(400).json({ ok: false, error: result.error, state: vmState });
+        return;
+      }
+      vmState = result.state;
+      persistEarthModuleManifestOnDisk(vmState, nowIso);
+      schedulePersist();
+      broadcastWs({ type: 'vm:state', state: vmState });
+      res.json({
+        ok: true,
+        initiative: result.initiative,
+        worldRestoration: result.worldRestoration,
+        state: vmState,
+      });
+      return;
+    }
+
+    res.status(400).json({ ok: false, error: `Nieznana akcja Protokołu Cienia Dobra: ${action}` });
   });
 
   app.get('/api/hyperspace', (_req, res) => {

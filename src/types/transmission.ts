@@ -243,6 +243,61 @@ export interface HyperspaceEmergencyBroadcastRecord {
   carriers: HyperspaceEmergencyCarrierAck[];
 }
 
+export type WorldRestorationDomain =
+  | 'climate-grid'
+  | 'oceans-air'
+  | 'open-med-edu'
+  | 'humanitarian-sos'
+  | 'civic-cyber-defense';
+
+export type WorldRestorationComplianceBadge =
+  | 'OPEN_SOURCE_PUBLIC_DOMAIN'
+  | 'ANONYMOUS_PHILANTHROPY'
+  | 'OPEN_DATA_SCIENCE'
+  | 'HUMANITARIAN_SOS_RELAY'
+  | 'WHITE_HAT_PUBLIC_ADVISORY';
+
+export interface WorldRestorationInitiative {
+  id: string;
+  codename: string;
+  title: string;
+  domain: WorldRestorationDomain;
+  summary: string;
+  legalBasis: string;
+  complianceBadge: WorldRestorationComplianceBadge;
+  stealthChannel: string;
+  infrastructureNode: string;
+  status: 'STANDBY' | 'ACTIVE_STEALTH' | 'BOOSTED';
+  progressPct: number;
+  impactMetricLabel: string;
+  impactValue: number;
+  lastPulseAt: string | null;
+}
+
+export interface WorldRestorationAuditEntry {
+  id: string;
+  ts: string;
+  initiativeId: string;
+  codename: string;
+  action: 'activate_all' | 'activate' | 'pause' | 'boost' | 'create';
+  summary: string;
+  legalVerified: true;
+  stealthMode: 'ANONYMOUS_PUBLIC_RELAY';
+}
+
+export interface WorldRestorationState {
+  protocolId: 'SHADOW_BENEFICENCE_V1';
+  protocolName: string;
+  legalComplianceEnforced: true;
+  stealthAttributionMode: 'ANONYMOUS_NO_EGO';
+  activeCount: number;
+  globalImpactScore: number;
+  totalDispatches: number;
+  lastDispatchedAt: string | null;
+  initiatives: WorldRestorationInitiative[];
+  auditLog: WorldRestorationAuditEntry[];
+}
+
 export interface EarthModuleState {
   deployed: boolean;
   moduleId: 'MODUL_ZIEMIA_V1';
@@ -256,6 +311,7 @@ export interface EarthModuleState {
   lastSyncedAt: string;
   lastEmergencyBroadcastAt: string | null;
   manifestPath: 'data/earth_module_manifest.json';
+  worldRestoration?: WorldRestorationState;
 }
 
 export interface HyperspaceChannelState {

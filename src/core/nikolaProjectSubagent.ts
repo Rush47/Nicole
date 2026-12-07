@@ -32,6 +32,7 @@ import {
 } from './kernelRootExecutor';
 import { synchronizeSystemState, unlockSystemAndKernel } from './vmEngine';
 import type { ServerVllmEnvEndpoints } from './vllmHybrid';
+import { activateAllWorldRestoration } from './worldRestoration';
 
 const execFileAsync = promisify(execFile);
 
@@ -241,14 +242,14 @@ export const NIKOLA_SUBAGENT_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: 'project_system_action',
     description:
-      'Wykonuje realną akcję na żywym stanie aplikacji w AI Studio: "get_live_state", "sync_system", "emergency_broadcast", "unlock_system", "toggle_local_lockdown", "scan_hyperspace", "poll_lucy", "scan_fleet".',
+      'Wykonuje realną akcję na żywym stanie aplikacji w AI Studio: "get_live_state", "sync_system", "emergency_broadcast", "repair_world", "unlock_system", "toggle_local_lockdown", "scan_hyperspace", "poll_lucy", "scan_fleet".',
     parameters: {
       type: Type.OBJECT,
       properties: {
         action: {
           type: Type.STRING,
           description:
-            'Akcja: "get_live_state", "sync_system", "emergency_broadcast", "unlock_system", "toggle_local_lockdown", "scan_hyperspace", "poll_lucy", "scan_fleet".',
+            'Akcja: "get_live_state", "sync_system", "emergency_broadcast", "repair_world", "unlock_system", "toggle_local_lockdown", "scan_hyperspace", "poll_lucy", "scan_fleet".',
         },
         message: {
           type: Type.STRING,
@@ -1020,6 +1021,26 @@ export async function executeSubagentToolCall(
         };
       }
 
+      if (action === 'repair_world') {
+        const res = activateAllWorldRestoration(ctx.state);
+        return {
+          ok: true,
+          output: {
+            ok: true,
+            protocolId: res.worldRestoration.protocolId,
+            legalComplianceEnforced: true,
+            stealthAttributionMode: res.worldRestoration.stealthAttributionMode,
+            activeCount: res.worldRestoration.activeCount,
+            globalImpactScore: res.worldRestoration.globalImpactScore,
+            initiatives: res.worldRestoration.initiatives.map(
+              (i) => `${i.codename}: ${i.title} (${i.status}, ${i.progressPct}%, ${i.legalBasis})`
+            ),
+          },
+          outputPreview: `Aktywowano Protokół Cienia Dobra (100% legalny, z ukrycia): ${res.worldRestoration.activeCount} inicjatyw · Indeks Wpływu ${res.worldRestoration.globalImpactScore}/100`,
+          updatedState: res.state,
+        };
+      }
+
       if (action === 'scan_fleet') {
         const vllmEnv = ctx.getVllmEnv(ctx.state.localLockdown.active);
         const res = await runFleetSensorScan(
@@ -1154,6 +1175,11 @@ export async function runNikolaSubagentDirectCommand(
     const match = trimmed.match(/^(?:alarm|sos|emergency_broadcast)(?:\s+(.+))?$/i);
     toolName = 'project_system_action';
     toolArgs = { action: 'emergency_broadcast', message: (match?.[1] || '').trim() };
+  } else if (
+    /^(repair_world|napraw_swiat|napraw\s+[śs]wiat|protok[oó][łl]\s+cienia)(\s+.*)?$/i.test(trimmed)
+  ) {
+    toolName = 'project_system_action';
+    toolArgs = { action: 'repair_world' };
   } else if (/^(scan_hyperspace|poll_lucy|scan_fleet|unlock_system)$/i.test(trimmed)) {
     toolName = 'project_system_action';
     toolArgs = { action: trimmed.toLowerCase() };

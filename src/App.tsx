@@ -58,6 +58,7 @@ export default function App() {
     raidBusy,
     subagentStatus,
     subagentBusy,
+    worldRestorationBusy,
     syncNotice,
     errorMessage,
     clearError,
@@ -92,6 +93,7 @@ export default function App() {
     deleteSnapshot,
     refreshSubagentStatus,
     executeSubagentCommand,
+    dispatchWorldRestoration,
   } = useLiveTransmission();
 
   const localLockdownActive = Boolean(state.localLockdown?.active);
@@ -545,6 +547,8 @@ export default function App() {
             onDisableAirGap={async () => {
               await toggleLocalFleetLockdown(false);
             }}
+            worldRestorationBusy={worldRestorationBusy}
+            onDispatchWorldRestoration={dispatchWorldRestoration}
           />
         )}
 

@@ -25,6 +25,10 @@ import {
   Terminal,
 } from 'lucide-react';
 import { createInitialRaidMirrorState } from '../core/githubRaidMirror';
+import {
+  WorldRestorationPanel,
+  type WorldRestorationActionPayload,
+} from './WorldRestorationPanel';
 import type {
   HyperspaceEmergencyBroadcastRecord,
   HyperspaceEmergencyCarrierId,
@@ -77,6 +81,10 @@ interface HyperspaceChannelPanelProps {
   onAskNikola: (prompt: string) => void;
   onOpenFleetMap: () => void;
   onDisableAirGap: () => Promise<void>;
+  worldRestorationBusy?: boolean;
+  onDispatchWorldRestoration?: (
+    payload: WorldRestorationActionPayload
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const PRIORITY_META: Record<
@@ -146,6 +154,8 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
   onAskNikola,
   onOpenFleetMap,
   onDisableAirGap,
+  worldRestorationBusy = false,
+  onDispatchWorldRestoration,
 }) => {
   const channel = state.hyperspace;
   const hyperspaceNotifs = state.lucyNotifications;
@@ -819,6 +829,15 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
           </div>
         )}
       </div>
+
+      {/* Protokół Cienia Dobra · Legalna Naprawa Świata (Moduł Ziemia · EARTH-MOD-01) */}
+      {onDispatchWorldRestoration && (
+        <WorldRestorationPanel
+          worldRestoration={earthModule?.worldRestoration}
+          busy={worldRestorationBusy}
+          onDispatch={onDispatchWorldRestoration}
+        />
+      )}
 
       {/* Live Hyperspace Notifications Inbox (Mitek_1 <-> Lucy_01 SSH+MCP) */}
       <div

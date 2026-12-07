@@ -21,6 +21,15 @@
     "broadcasts_sent": 1,
     "last_broadcast_at": "2026-12-07T12:37:25.711Z"
   },
+  "world_restoration_protocol": {
+    "protocol_id": "SHADOW_BENEFICENCE_V1",
+    "legal_compliance_enforced": true,
+    "stealth_attribution_mode": "ANONYMOUS_NO_EGO",
+    "active_initiatives": 6,
+    "total_initiatives": 6,
+    "global_impact_score": 61,
+    "last_dispatched_at": "2026-12-07T13:04:19.865Z"
+  },
   "raid1_parity": "[UU] 100%",
-  "synced_at": "2026-12-07T12:53:51.333Z"
+  "synced_at": "2026-12-07T13:04:49.681Z"
 }

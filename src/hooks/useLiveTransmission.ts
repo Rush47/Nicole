@@ -20,6 +20,7 @@ import type {
   VmPowerAction,
   VmResourcePatch,
   VmTransmissionState,
+  WorldRestorationDomain,
   WsClientMessage,
   WsServerMessage,
 } from '../types/transmission';
@@ -43,6 +44,7 @@ export interface LiveTransmissionApi {
   raidBusy: boolean;
   subagentStatus: SubagentNikolaStatusPayload | null;
   subagentBusy: boolean;
+  worldRestorationBusy: boolean;
   syncNotice: string | null;
   errorMessage: string | null;
   clearError: () => void;
@@ -126,6 +128,14 @@ export interface LiveTransmissionApi {
     execution?: SubagentCommandExecutionRecord;
     error?: string;
   }>;
+  dispatchWorldRestoration: (payload: {
+    action: 'activate_all' | 'toggle' | 'boost' | 'create';
+    initiativeId?: string;
+    title?: string;
+    domain?: WorldRestorationDomain;
+    summary?: string;
+    postToChat?: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
 }
 
 function buildWsUrl(): string {
@@ -159,6 +169,7 @@ export function useLiveTransmission(): LiveTransmissionApi {
   const [raidBusy, setRaidBusy] = useState(false);
   const [subagentStatus, setSubagentStatus] = useState<SubagentNikolaStatusPayload | null>(null);
   const [subagentBusy, setSubagentBusy] = useState(false);
+  const [worldRestorationBusy, setWorldRestorationBusy] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -1214,6 +1225,49 @@ export function useLiveTransmission(): LiveTransmissionApi {
     [flashNotice]
   );
 
+  const dispatchWorldRestoration = useCallback(
+    async (payload: {
+      action: 'activate_all' | 'toggle' | 'boost' | 'create';
+      initiativeId?: string;
+      title?: string;
+      domain?: WorldRestorationDomain;
+      summary?: string;
+      postToChat?: boolean;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      setWorldRestorationBusy(true);
+      try {
+        const res = await fetch('/api/earth/world-restoration', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data?.state) {
+          setState(data.state);
+        }
+        if (data?.ok) {
+          setErrorMessage(null);
+          const score = data?.worldRestoration?.globalImpactScore ?? 0;
+          const activeCount = data?.worldRestoration?.activeCount ?? 0;
+          flashNotice(
+            `Protokół Cienia Dobra: aktywne legalne operacje ${activeCount} (Indeks Wpływu ${score}/100)`
+          );
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się wykonać akcji Protokołu Cienia Dobra.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd połączenia z Modułem Ziemia (Protokół Cienia Dobra).';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } finally {
+        setWorldRestorationBusy(false);
+      }
+    },
+    [flashNotice]
+  );
+
   return {
     state,
     clientId,
@@ -1231,6 +1285,7 @@ export function useLiveTransmission(): LiveTransmissionApi {
     raidBusy,
     subagentStatus,
     subagentBusy,
+    worldRestorationBusy,
     syncNotice,
     errorMessage,
     clearError: () => setErrorMessage(null),
@@ -1265,5 +1320,6 @@ export function useLiveTransmission(): LiveTransmissionApi {
     deleteSnapshot,
     refreshSubagentStatus,
     executeSubagentCommand,
+    dispatchWorldRestoration,
   };
 }
