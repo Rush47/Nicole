@@ -1,0 +1,8 @@
+{
+  "name": "SI Linux_shadow_zdalnie_client",
+  "description": "System linux Jedi zdalnie przez hybrydę Mcp i ssh",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

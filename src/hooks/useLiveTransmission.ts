@@ -1,0 +1,894 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { createInitialLucyNotificationChatMessages } from '../core/lucyInfraNotifications';
+import { createInitialNikolaMessages } from '../core/nikolaChat';
+import { createInitialVmState } from '../core/vmEngine';
+import type {
+  ChatSendPayload,
+  DoubleVpnPatch,
+  FleetCommandRequest,
+  FleetScanRequest,
+  KeyInputEvent,
+  PointerInputEvent,
+  TransmissionEndpointConfig,
+  VllmHybridPatch,
+  VmPowerAction,
+  VmResourcePatch,
+  VmTransmissionState,
+  WsClientMessage,
+  WsServerMessage,
+} from '../types/transmission';
+
+export type WsConnectionStatus = 'connecting' | 'connected' | 'reconnecting';
+
+export interface LiveTransmissionApi {
+  state: VmTransmissionState;
+  clientId: string | null;
+  wsStatus: WsConnectionStatus;
+  rttMs: number | null;
+  syncing: boolean;
+  chatSending: boolean;
+  fleetScanning: boolean;
+  lucyPolling: boolean;
+  lockdownBusy: boolean;
+  hyperspaceBusy: boolean;
+  unlockBusy: boolean;
+  proactiveBusy: boolean;
+  syncNotice: string | null;
+  errorMessage: string | null;
+  clearError: () => void;
+  sendCommand: (command: string) => Promise<void>;
+  sendPower: (action: VmPowerAction) => Promise<void>;
+  sendPointer: (input: PointerInputEvent) => void;
+  sendKey: (input: KeyInputEvent) => void;
+  sendChatMessage: (payload: ChatSendPayload) => Promise<{ ok: boolean; error?: string }>;
+  clearChat: () => Promise<void>;
+  pollLucyNotifications: (scope?: 'next' | 'all') => Promise<{ ok: boolean; error?: string }>;
+  updateLucyNotificationsConfig: (patch: {
+    enabled?: boolean;
+    autoPostToChat?: boolean;
+    ackAll?: boolean;
+    ackId?: string;
+  }) => Promise<void>;
+  toggleLocalFleetLockdown: (active?: boolean) => Promise<{ ok: boolean; error?: string }>;
+  scanHyperspace: () => Promise<{ ok: boolean; error?: string }>;
+  replyHyperspace: (
+    transmissionId: string,
+    text: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  dispatchHyperspaceRescue: (
+    transmissionId: string,
+    shipId?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  scanFleet: (req: FleetScanRequest) => Promise<{ ok: boolean; error?: string }>;
+  sendFleetCommand: (req: FleetCommandRequest) => Promise<{ ok: boolean; error?: string }>;
+  updateEndpoint: (
+    patch: Partial<TransmissionEndpointConfig>
+  ) => Promise<{ ok: boolean; error?: string }>;
+  updateVllmHybrid: (patch: VllmHybridPatch) => Promise<{ ok: boolean; error?: string }>;
+  updateResources: (patch: VmResourcePatch) => Promise<{ ok: boolean; error?: string }>;
+  updateDoubleVpn: (
+    patch: DoubleVpnPatch
+  ) => Promise<{ ok: boolean; blocked?: boolean; message?: string; error?: string }>;
+  triggerSync: (reason?: string) => Promise<void>;
+  unlockSystem: (reason?: string) => Promise<{ ok: boolean; error?: string }>;
+  triggerProactiveNikola: () => Promise<{ ok: boolean; error?: string }>;
+  saveSnapshot: (dataUrl: string, label?: string) => Promise<boolean>;
+  deleteSnapshot: (id: string) => Promise<void>;
+}
+
+function buildWsUrl(): string {
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${window.location.host}/ws/live-transmission`;
+}
+
+export function useLiveTransmission(): LiveTransmissionApi {
+  const [state, setState] = useState<VmTransmissionState>(() => {
+    const initial = createInitialVmState();
+    return {
+      ...initial,
+      chatMessages: [
+        ...createInitialNikolaMessages(initial.lastSyncedAt),
+        ...createInitialLucyNotificationChatMessages(initial.lucyNotifications),
+      ],
+    };
+  });
+  const [clientId, setClientId] = useState<string | null>(null);
+  const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('connecting');
+  const [rttMs, setRttMs] = useState<number | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [chatSending, setChatSending] = useState(false);
+  const [fleetScanning, setFleetScanning] = useState(false);
+  const [lucyPolling, setLucyPolling] = useState(false);
+  const [lockdownBusy, setLockdownBusy] = useState(false);
+  const [hyperspaceBusy, setHyperspaceBusy] = useState(false);
+  const [unlockBusy, setUnlockBusy] = useState(false);
+  const [proactiveBusy, setProactiveBusy] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const pingTimerRef = useRef<number | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
+  const reconnectAttemptRef = useRef(0);
+  const unmountedRef = useRef(false);
+
+  const flashNotice = useCallback((text: string) => {
+    setSyncNotice(text);
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+    }
+    noticeTimerRef.current = window.setTimeout(() => {
+      setSyncNotice(null);
+    }, 3200);
+  }, []);
+
+  const sendWsMessage = useCallback((msg: WsClientMessage): boolean => {
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(msg));
+      return true;
+    }
+    return false;
+  }, []);
+
+  useEffect(() => {
+    unmountedRef.current = false;
+
+    // Immediate REST hydration so first paint reflects authoritative server state
+    fetch('/api/state')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!unmountedRef.current && data?.ok && data.state) {
+          setState(data.state);
+        }
+      })
+      .catch(() => {
+        // WebSocket will hydrate once connected
+      });
+
+    function connect(): void {
+      if (unmountedRef.current) return;
+      setWsStatus(reconnectAttemptRef.current === 0 ? 'connecting' : 'reconnecting');
+
+      const ws = new WebSocket(buildWsUrl());
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        if (unmountedRef.current) return;
+        reconnectAttemptRef.current = 0;
+        setWsStatus('connected');
+        setErrorMessage(null);
+        ws.send(JSON.stringify({ type: 'ping', t0: Date.now() } satisfies WsClientMessage));
+
+        if (pingTimerRef.current !== null) {
+          window.clearInterval(pingTimerRef.current);
+        }
+        pingTimerRef.current = window.setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'ping', t0: Date.now() } satisfies WsClientMessage));
+          }
+        }, 2500);
+      };
+
+      ws.onmessage = (event) => {
+        if (unmountedRef.current) return;
+        let msg: WsServerMessage;
+        try {
+          msg = JSON.parse(String(event.data)) as WsServerMessage;
+        } catch {
+          return;
+        }
+
+        switch (msg.type) {
+          case 'sync:init': {
+            setClientId(msg.clientId);
+            setState(msg.state);
+            break;
+          }
+          case 'vm:frame': {
+            setState((prev) => {
+              const nextHistory = [...prev.telemetryHistory, msg.frame.sample];
+              const trimmed =
+                nextHistory.length > 48
+                  ? nextHistory.slice(nextHistory.length - 48)
+                  : nextHistory;
+              return {
+                ...prev,
+                powerState: msg.frame.powerState,
+                metrics: msg.frame.metrics,
+                telemetryHistory: trimmed,
+                cursor: msg.frame.cursor,
+                windows: msg.frame.windows,
+                activeInputBuffer: msg.frame.activeInputBuffer,
+              };
+            });
+            break;
+          }
+          case 'vm:state': {
+            setState(msg.state);
+            break;
+          }
+          case 'system:sync': {
+            setState(msg.state);
+            setSyncing(false);
+            flashNotice(`Zsynchronizowano system (rewizja #${msg.state.syncRevision})`);
+            break;
+          }
+          case 'presence:update': {
+            setState((prev) => ({ ...prev, operators: msg.operators }));
+            break;
+          }
+          case 'pong': {
+            const delta = Math.max(1, Date.now() - msg.t0);
+            setRttMs(delta);
+            break;
+          }
+          case 'error': {
+            setErrorMessage(msg.message);
+            break;
+          }
+        }
+      };
+
+      ws.onclose = () => {
+        if (pingTimerRef.current !== null) {
+          window.clearInterval(pingTimerRef.current);
+          pingTimerRef.current = null;
+        }
+        if (unmountedRef.current) return;
+        setWsStatus('reconnecting');
+        const delay = Math.min(4000, 700 * 2 ** reconnectAttemptRef.current);
+        reconnectAttemptRef.current += 1;
+        reconnectTimerRef.current = window.setTimeout(connect, delay);
+      };
+
+      ws.onerror = () => {
+        // onclose handles reconnect cleanly
+      };
+    }
+
+    const initialConnectTimer = window.setTimeout(connect, 40);
+
+    return () => {
+      unmountedRef.current = true;
+      window.clearTimeout(initialConnectTimer);
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+      }
+      if (pingTimerRef.current !== null) {
+        window.clearInterval(pingTimerRef.current);
+      }
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+    };
+  }, [flashNotice]);
+
+  const sendCommand = useCallback(
+    async (command: string) => {
+      const trimmed = command.trim();
+      if (!trimmed) return;
+      if (sendWsMessage({ type: 'vm:command', command: trimmed })) {
+        return;
+      }
+      const res = await fetch('/api/vm/command', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ command: trimmed }),
+      });
+      const data = await res.json();
+      if (data?.ok && data.state) {
+        setState(data.state);
+      } else if (data?.error) {
+        setErrorMessage(data.error);
+      }
+    },
+    [sendWsMessage]
+  );
+
+  const sendPower = useCallback(
+    async (action: VmPowerAction) => {
+      if (sendWsMessage({ type: 'vm:power', action })) {
+        return;
+      }
+      const res = await fetch('/api/vm/power', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json();
+      if (data?.ok && data.state) {
+        setState(data.state);
+      }
+    },
+    [sendWsMessage]
+  );
+
+  const sendPointer = useCallback(
+    (input: PointerInputEvent) => {
+      sendWsMessage({ type: 'vm:pointer', input });
+    },
+    [sendWsMessage]
+  );
+
+  const sendKey = useCallback(
+    (input: KeyInputEvent) => {
+      sendWsMessage({ type: 'vm:key', input });
+    },
+    [sendWsMessage]
+  );
+
+  const updateEndpoint = useCallback(
+    async (
+      patch: Partial<TransmissionEndpointConfig>
+    ): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch('/api/vm/endpoint', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        const data = await res.json();
+        if (data?.ok && data.state) {
+          setState(data.state);
+          flashNotice('Zapisano ustawienia połączenia');
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się zapisać konfiguracji połączenia.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd komunikacji z serwerem transmisji.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      }
+    },
+    [flashNotice]
+  );
+
+  const updateVllmHybrid = useCallback(
+    async (patch: VllmHybridPatch): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch('/api/vm/vllm-hybrid', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        const data = await res.json();
+        if (data?.ok && data.state) {
+          setState(data.state);
+          flashNotice('Zaktualizowano trasę hybrydy vLLM (SSH+MCP)');
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się zaktualizować konfiguracji vLLM SSH+MCP.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd komunikacji z serwerem przy zapisie hybrydy vLLM.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      }
+    },
+    [flashNotice]
+  );
+
+  const updateResources = useCallback(
+    async (patch: VmResourcePatch): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch('/api/vm/resources', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        const data = await res.json();
+        if (data?.ok && data.state) {
+          setState(data.state);
+          flashNotice('Zaktualizowano alokację zasobów Linux_Shadow_SI_VM');
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się zaktualizować zasobów VM.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd komunikacji z serwerem podczas zmiany zasobów VM.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      }
+    },
+    [flashNotice]
+  );
+
+  const updateDoubleVpn = useCallback(
+    async (
+      patch: DoubleVpnPatch
+    ): Promise<{ ok: boolean; blocked?: boolean; message?: string; error?: string }> => {
+      try {
+        const res = await fetch('/api/vm/double-vpn', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        const data = await res.json();
+        if (data?.ok && data.state) {
+          setState(data.state);
+          if (data.blocked) {
+            setErrorMessage(data.message || 'Zablokowano połączenie niezgodne z Double VPN.');
+          } else {
+            setErrorMessage(null);
+            flashNotice(data.message || 'Zweryfikowano tunel Double VPN');
+          }
+          return { ok: true, blocked: Boolean(data.blocked), message: data.message };
+        }
+        const err = data?.error || 'Nie udało się zaktualizować reguły Double VPN.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd komunikacji z serwerem przy zmianie reguły Double VPN.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      }
+    },
+    [flashNotice]
+  );
+
+  const triggerSync = useCallback(
+    async (reason = 'Synchronizacja systemu przez operatora') => {
+      setSyncing(true);
+      try {
+        const res = await fetch('/api/system/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason }),
+        });
+        const data = await res.json();
+        if (data?.ok && data.state) {
+          setState(data.state);
+          flashNotice(`Zsynchronizowano system (rewizja #${data.state.syncRevision})`);
+        }
+      } catch {
+        setErrorMessage('Nie udało się zsynchronizować stanu z serwerem.');
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [flashNotice]
+  );
+
+  const unlockSystem = useCallback(
+    async (reason = 'Odblokowanie systemu i KERNEL /root'): Promise<{ ok: boolean; error?: string }> => {
+      setUnlockBusy(true);
+      try {
+        const res = await fetch('/api/system/unlock', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason }),
+        });
+        const data = await res.json();
+        if (data?.state) {
+          setState(data.state);
+        }
+        if (data?.ok) {
+          setErrorMessage(null);
+          flashNotice('Odblokowano system i KERNEL /root (UNRESTRICTED_KERNEL_ROOT)');
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się odblokować systemu i KERNEL /root.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd komunikacji podczas odblokowywania KERNEL /root.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } finally {
+        setUnlockBusy(false);
+      }
+    },
+    [flashNotice]
+  );
+
+  const triggerProactiveNikola = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    setProactiveBusy(true);
+    try {
+      const res = await fetch('/api/chat/proactive', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (data?.state) {
+        setState(data.state);
+      }
+      if (data?.ok) {
+        setErrorMessage(null);
+        flashNotice('Nikola zainicjowała wiadomość proaktywną');
+        return { ok: true };
+      }
+      const err = data?.error || 'Nie udało się wywołać proaktywnej wiadomości Nikoli.';
+      setErrorMessage(err);
+      return { ok: false, error: err };
+    } catch {
+      const err = 'Błąd komunikacji z proaktywnym kanałem Nikoli.';
+      setErrorMessage(err);
+      return { ok: false, error: err };
+    } finally {
+      setProactiveBusy(false);
+    }
+  }, [flashNotice]);
+
+  const saveSnapshot = useCallback(
+    async (dataUrl: string, label?: string): Promise<boolean> => {
+      try {
+        const res = await fetch('/api/vm/snapshot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dataUrl, label }),
+        });
+        const data = await res.json();
+        if (data?.ok && data.state) {
+          setState(data.state);
+          flashNotice(`Zapisano zrzut ekranu (${data.snapshot?.label ?? 'PNG'})`);
+          return true;
+        }
+        if (data?.error) setErrorMessage(data.error);
+        return false;
+      } catch {
+        setErrorMessage('Nie udało się zapisać zrzutu ekranu.');
+        return false;
+      }
+    },
+    [flashNotice]
+  );
+
+  const deleteSnapshot = useCallback(async (id: string) => {
+    try {
+      const res = await fetch(`/api/vm/snapshot/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (data?.ok && data.state) {
+        setState(data.state);
+      }
+    } catch {
+      setErrorMessage('Nie udało się usunąć zrzutu ekranu.');
+    }
+  }, []);
+
+  const sendChatMessage = useCallback(
+    async (payload: ChatSendPayload): Promise<{ ok: boolean; error?: string }> => {
+      setChatSending(true);
+      try {
+        const res = await fetch('/api/chat/send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data?.state) {
+          setState(data.state);
+        }
+        if (data?.ok) {
+          setErrorMessage(null);
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się wysłać wiadomości do Nikoli.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd połączenia podczas wysyłania wiadomości na czat Nikoli.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } finally {
+        setChatSending(false);
+      }
+    },
+    []
+  );
+
+  const clearChat = useCallback(async () => {
+    try {
+      const res = await fetch('/api/chat/clear', { method: 'POST' });
+      const data = await res.json();
+      if (data?.ok && data.state) {
+        setState(data.state);
+        flashNotice('Wyczyszczono historię czatu z Nikolą');
+      }
+    } catch {
+      setErrorMessage('Nie udało się wyczyścić historii czatu.');
+    }
+  }, [flashNotice]);
+
+  const pollLucyNotifications = useCallback(
+    async (scope: 'next' | 'all' = 'next'): Promise<{ ok: boolean; error?: string }> => {
+      setLucyPolling(true);
+      try {
+        const res = await fetch('/api/lucy/notifications/poll', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scope }),
+        });
+        const data = await res.json();
+        if (data?.state) {
+          setState(data.state);
+        }
+        if (data?.ok) {
+          setErrorMessage(null);
+          flashNotice(
+            scope === 'all'
+              ? 'Odebrano pełny raport infrastruktury flagowca Lucy_01 (SSH+MCP)'
+              : 'Odebrano powiadomienie z flagowca Lucy_01 (SSH+MCP)'
+          );
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się pobrać powiadomień z flagowca Lucy_01.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd połączenia z hybrydą SSH+MCP flagowca Lucy_01.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } finally {
+        setLucyPolling(false);
+      }
+    },
+    [flashNotice]
+  );
+
+  const updateLucyNotificationsConfig = useCallback(
+    async (patch: {
+      enabled?: boolean;
+      autoPostToChat?: boolean;
+      ackAll?: boolean;
+      ackId?: string;
+    }) => {
+      try {
+        const res = await fetch('/api/lucy/notifications/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        const data = await res.json();
+        if (data?.ok && data.state) {
+          setState(data.state);
+        }
+      } catch {
+        setErrorMessage('Nie udało się zaktualizować ustawień powiadomień Lucy_01.');
+      }
+    },
+    []
+  );
+
+  const toggleLocalFleetLockdown = useCallback(
+    async (active?: boolean): Promise<{ ok: boolean; error?: string }> => {
+      setLockdownBusy(true);
+      try {
+        const res = await fetch('/api/security/local-lockdown', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(typeof active === 'boolean' ? { active } : {}),
+        });
+        const data = await res.json();
+        if (data?.state) {
+          setState(data.state);
+        }
+        if (data?.ok) {
+          setErrorMessage(null);
+          flashNotice(
+            data.active
+              ? 'FLOTA LOKALNIE (AIR-GAP): Odpięto połączenia zewnętrzne i zablokowano firewall'
+              : 'Przywrócono szyfrowane połączenie Double VPN'
+          );
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się przełączyć trybu Flota lokalnie.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd komunikacji podczas przełączania trybu Flota lokalnie.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } finally {
+        setLockdownBusy(false);
+      }
+    },
+    [flashNotice]
+  );
+
+  const scanHyperspace = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    setHyperspaceBusy(true);
+    try {
+      const res = await fetch('/api/hyperspace/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (data?.state) {
+        setState(data.state);
+      }
+      if (data?.ok) {
+        setErrorMessage(null);
+        flashNotice('Odebrano nową globalną transmisję hiperprzestrzenną (orbital_station SSH+MCP)');
+        return { ok: true };
+      }
+      const err = data?.error || 'Nie udało się przeskanować pasma hiperprzestrzeni.';
+      setErrorMessage(err);
+      return { ok: false, error: err };
+    } catch {
+      const err = 'Błąd komunikacji z kanałem hiperprzestrzeni orbital_station.';
+      setErrorMessage(err);
+      return { ok: false, error: err };
+    } finally {
+      setHyperspaceBusy(false);
+    }
+  }, [flashNotice]);
+
+  const replyHyperspace = useCallback(
+    async (transmissionId: string, text: string): Promise<{ ok: boolean; error?: string }> => {
+      setHyperspaceBusy(true);
+      try {
+        const res = await fetch('/api/hyperspace/reply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ transmissionId, text }),
+        });
+        const data = await res.json();
+        if (data?.state) {
+          setState(data.state);
+        }
+        if (data?.ok) {
+          setErrorMessage(null);
+          flashNotice('Wysłano i odebrano odpowiedź w kanale hiperprzestrzeni');
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się wysłać odpowiedzi przez hiperprzestrzeń.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd połączenia z kanałem hiperprzestrzeni orbital_station.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } finally {
+        setHyperspaceBusy(false);
+      }
+    },
+    [flashNotice]
+  );
+
+  const dispatchHyperspaceRescue = useCallback(
+    async (transmissionId: string, shipId?: string): Promise<{ ok: boolean; error?: string }> => {
+      setHyperspaceBusy(true);
+      try {
+        const res = await fetch('/api/hyperspace/rescue', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ transmissionId, ...(shipId ? { shipId } : {}) }),
+        });
+        const data = await res.json();
+        if (data?.state) {
+          setState(data.state);
+        }
+        if (data?.ok) {
+          setErrorMessage(null);
+          flashNotice('Wysłano misję ratunkową i wyznaczono kurs na mapie Floty');
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się wysłać misji ratunkowej.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd komunikacji podczas wysyłania misji ratunkowej.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } finally {
+        setHyperspaceBusy(false);
+      }
+    },
+    [flashNotice]
+  );
+
+  const scanFleet = useCallback(
+    async (req: FleetScanRequest): Promise<{ ok: boolean; error?: string }> => {
+      setFleetScanning(true);
+      try {
+        const res = await fetch('/api/fleet/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(req),
+        });
+        const data = await res.json();
+        if (data?.state) {
+          setState(data.state);
+        }
+        if (data?.ok) {
+          setErrorMessage(null);
+          flashNotice('Zaktualizowano skan sensorów floty (SSH+MCP)');
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się wykonać skanu sensorów floty.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd komunikacji z hybrydą SSH+MCP podczas skanu floty.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } finally {
+        setFleetScanning(false);
+      }
+    },
+    [flashNotice]
+  );
+
+  const sendFleetCommand = useCallback(
+    async (req: FleetCommandRequest): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch('/api/fleet/command', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(req),
+        });
+        const data = await res.json();
+        if (data?.state) {
+          setState(data.state);
+        }
+        if (data?.ok) {
+          setErrorMessage(null);
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się wykonać komendy floty.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd połączenia podczas sterowania flotą.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      }
+    },
+    []
+  );
+
+  return {
+    state,
+    clientId,
+    wsStatus,
+    rttMs,
+    syncing,
+    chatSending,
+    fleetScanning,
+    lucyPolling,
+    lockdownBusy,
+    hyperspaceBusy,
+    unlockBusy,
+    proactiveBusy,
+    syncNotice,
+    errorMessage,
+    clearError: () => setErrorMessage(null),
+    sendCommand,
+    sendPower,
+    sendPointer,
+    sendKey,
+    sendChatMessage,
+    clearChat,
+    pollLucyNotifications,
+    updateLucyNotificationsConfig,
+    toggleLocalFleetLockdown,
+    scanHyperspace,
+    replyHyperspace,
+    dispatchHyperspaceRescue,
+    scanFleet,
+    sendFleetCommand,
+    updateEndpoint,
+    updateVllmHybrid,
+    updateResources,
+    updateDoubleVpn,
+    triggerSync,
+    unlockSystem,
+    triggerProactiveNikola,
+    saveSnapshot,
+    deleteSnapshot,
+  };
+}

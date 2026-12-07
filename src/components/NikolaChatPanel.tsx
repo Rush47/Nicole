@@ -1,0 +1,1477 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Cpu,
+  Eye,
+  FileText,
+  ImagePlus,
+  Paperclip,
+  RefreshCw,
+  RotateCw,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  Terminal,
+  Trash2,
+  Unlock,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { MEDIA_ASSETS, resolveMediaAssetUrl } from '../constants/mediaAssets';
+import type {
+  ChatActionItem,
+  ChatAttachment,
+  ChatRichWidget,
+  ChatSendPayload,
+  NikolaChatMessage,
+  VmTransmissionState,
+} from '../types/transmission';
+
+interface NikolaChatPanelProps {
+  state: VmTransmissionState;
+  chatSending: boolean;
+  lucyPolling: boolean;
+  proactiveBusy?: boolean;
+  unlockBusy?: boolean;
+  onSendChat: (payload: ChatSendPayload) => Promise<{ ok: boolean; error?: string }>;
+  onClearChat: () => Promise<void>;
+  onPollLucyNotifications: (scope?: 'next' | 'all') => Promise<{ ok: boolean; error?: string }>;
+  onUpdateLucyNotificationsConfig: (patch: {
+    enabled?: boolean;
+    autoPostToChat?: boolean;
+    ackAll?: boolean;
+    ackId?: string;
+  }) => Promise<void>;
+  onSwitchView: (view: string) => void;
+  onScaleBurst: () => Promise<void>;
+  onToggleFailover: (simulateOffline: boolean) => Promise<void>;
+  onSyncSystem: () => Promise<void>;
+  onRestoreDoubleVpn: () => Promise<void>;
+  onTriggerProactive?: () => Promise<{ ok: boolean; error?: string }>;
+  onUnlockSystem?: () => Promise<void>;
+}
+
+const ALLOWED_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/gif',
+]);
+const MAX_UPLOAD_BYTES = 2_500_000;
+
+const QUICK_PROMPTS: Array<{ label: string; text: string; root?: boolean }> = [
+  { label: 'Cześć Nikola!', text: 'Cześć Nikola! Co u Ciebie słychać?' },
+  { label: 'Swobodna rozmowa', text: 'Jak się czujesz teraz w bezpośrednim środowisku bez SSH i MCP?' },
+  { label: 'root: cat /proc/version', text: '/root cat /proc/version', root: true },
+  { label: 'root: ls -la data/', text: '/root ls -la data/', root: true },
+  { label: 'root: uname -a', text: '/root uname -a', root: true },
+  { label: 'Wykres UE5 + VM', text: 'Pokaż wykres telemetrii Unreal Engine 5.5 i zasobów VM' },
+];
+
+function formatShortTime(iso: string): string {
+  try {
+    return new Date(iso).toLocaleTimeString('pl-PL', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch {
+    return iso;
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return tokens.map((token, idx) => {
+    if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-slate-50">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (token.startsWith('`') && token.endsWith('`') && token.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="px-1.5 py-0.5 text-[12px] font-mono bg-[#05080f] border border-slate-700/80 text-cyan-300"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    }
+    return <React.Fragment key={idx}>{token}</React.Fragment>;
+  });
+}
+
+function renderFormattedChatText(content: string): React.ReactNode {
+  const lines = content.split('\n');
+  return (
+    <div className="space-y-1.5">
+      {lines.map((rawLine, idx) => {
+        const trimmed = rawLine.trim();
+        if (!trimmed) {
+          return <div key={idx} className="h-1.5" />;
+        }
+        const bulletMatch = trimmed.match(/^(?:[*-]|•)\s+(.*)$/);
+        if (bulletMatch) {
+          return (
+            <div key={idx} className="flex items-start gap-2 pl-1">
+              <span className="mt-2 h-1.5 w-1.5 shrink-0 bg-cyan-400" aria-hidden="true" />
+              <span className="flex-1">{renderInlineMarkdown(bulletMatch[1])}</span>
+            </div>
+          );
+        }
+        return (
+          <p key={idx} className="leading-relaxed">
+            {renderInlineMarkdown(rawLine)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+const AvatarImg: React.FC<{
+  src: string;
+  alt: string;
+  initials: string;
+  sizeClass?: string;
+}> = ({ src, alt, initials, sizeClass = 'w-10 h-10' }) => {
+  const [failed, setFailed] = useState(false);
+  if (failed || !src) {
+    return (
+      <div
+        className={`${sizeClass} shrink-0 border border-slate-700 bg-[#111827] flex items-center justify-center font-mono text-xs font-semibold text-cyan-300`}
+        aria-label={alt}
+      >
+        {initials}
+      </div>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className={`${sizeClass} shrink-0 object-cover border border-slate-700 bg-[#0b1019]`}
+    />
+  );
+};
+
+const InteractiveChartWidget: React.FC<{
+  widget: Extract<ChatRichWidget, { kind: 'chart' }>;
+}> = ({ widget }) => {
+  const [activeIdx, setActiveIdx] = useState<number>(
+    Math.max(0, (widget.series[0]?.points.length ?? 1) - 1)
+  );
+  const primary = widget.series[0];
+  const secondary = widget.series[1];
+  const count = primary?.points.length ?? 0;
+
+  if (!primary || count === 0) return null;
+
+  const w = 520;
+  const h = 132;
+  const padX = 24;
+  const padY = 16;
+
+  const allVals = widget.series.flatMap((s) => s.points.map((p) => p.value));
+  const maxVal = Math.max(10, ...allVals) * 1.15;
+
+  const toCoords = (pts: Array<{ label: string; value: number }>) =>
+    pts.map((pt, idx) => {
+      const x = count === 1 ? w / 2 : padX + (idx / (count - 1)) * (w - padX * 2);
+      const y = h - padY - (Math.max(0, pt.value) / maxVal) * (h - padY * 2);
+      return { x, y, ...pt };
+    });
+
+  const primaryCoords = toCoords(primary.points);
+  const secondaryCoords = secondary ? toCoords(secondary.points) : [];
+  const activePointA = primaryCoords[Math.min(activeIdx, primaryCoords.length - 1)];
+  const activePointB = secondaryCoords[Math.min(activeIdx, secondaryCoords.length - 1)];
+
+  return (
+    <div className="border border-slate-800 bg-[#07090e] p-3.5 space-y-2.5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div>
+          <div className="text-xs font-semibold text-slate-100">{widget.title}</div>
+          <div className="text-[11px] font-mono text-slate-400">{widget.subtitle}</div>
+        </div>
+        {activePointA && (
+          <div className="text-[11px] font-mono text-slate-300 tabular-nums">
+            <span className="text-slate-400 mr-2">{activePointA.label}:</span>
+            <span style={{ color: primary.color }}>
+              {primary.label} {activePointA.value}
+              {primary.unit}
+            </span>
+            {secondary && activePointB && (
+              <span className="ml-2.5" style={{ color: secondary.color }}>
+                {secondary.label} {activePointB.value}
+                {secondary.unit}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      {widget.chartType === 'bar' ? (
+        <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 items-end h-28 pt-2">
+          {primary.points.map((pt, idx) => {
+            const pct = Math.min(100, Math.max(8, (pt.value / maxVal) * 100));
+            const selected = idx === activeIdx;
+            return (
+              <button
+                key={`${pt.label}-${idx}`}
+                type="button"
+                onClick={() => setActiveIdx(idx)}
+                onMouseEnter={() => setActiveIdx(idx)}
+                className="flex flex-col items-center gap-1 h-full justify-end cursor-pointer"
+              >
+                <div className="w-full flex-1 flex items-end bg-slate-900/70 border border-slate-800 p-0.5">
+                  <div
+                    className={`w-full transition-colors ${
+                      selected ? 'bg-amber-400' : 'bg-cyan-500/80'
+                    }`}
+                    style={{ height: `${pct}%` }}
+                  />
+                </div>
+                <span className="text-[10px] font-mono text-slate-400 truncate max-w-full">
+                  {pt.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="space-y-1.5">
+          <svg
+            viewBox={`0 0 ${w} ${h}`}
+            className="w-full h-[132px] overflow-visible"
+            role="img"
+            aria-label={widget.title}
+          >
+            <line x1={padX} y1={padY} x2={w - padX} y2={padY} stroke="#1e293b" strokeWidth="1" />
+            <line
+              x1={padX}
+              y1={h / 2}
+              x2={w - padX}
+              y2={h / 2}
+              stroke="#1e293b"
+              strokeWidth="1"
+            />
+            <line
+              x1={padX}
+              y1={h - padY}
+              x2={w - padX}
+              y2={h - padY}
+              stroke="#1e293b"
+              strokeWidth="1"
+            />
+
+            {secondaryCoords.length > 1 && (
+              <polyline
+                fill="none"
+                stroke={secondary?.color || '#10b981'}
+                strokeWidth="2"
+                strokeLinejoin="round"
+                points={secondaryCoords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
+              />
+            )}
+            {primaryCoords.length > 1 && (
+              <polyline
+                fill="none"
+                stroke={primary.color || '#06b6d4'}
+                strokeWidth="2.5"
+                strokeLinejoin="round"
+                points={primaryCoords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ')}
+              />
+            )}
+
+            {primaryCoords.map((pt, idx) => (
+              <g key={`${pt.label}-${idx}`}>
+                <circle
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={idx === activeIdx ? 5.5 : 3.5}
+                  fill={idx === activeIdx ? '#f59e0b' : primary.color || '#06b6d4'}
+                  className="cursor-pointer"
+                  onMouseEnter={() => setActiveIdx(idx)}
+                  onClick={() => setActiveIdx(idx)}
+                />
+                <text
+                  x={pt.x}
+                  y={h - 2}
+                  textAnchor="middle"
+                  fill="#94a3b8"
+                  fontSize="10"
+                  fontFamily="JetBrains Mono, monospace"
+                >
+                  {pt.label}
+                </text>
+              </g>
+            ))}
+          </svg>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
+  state,
+  chatSending,
+  lucyPolling,
+  proactiveBusy = false,
+  unlockBusy = false,
+  onSendChat,
+  onClearChat,
+  onSwitchView,
+  onScaleBurst,
+  onToggleFailover,
+  onSyncSystem,
+  onRestoreDoubleVpn,
+  onTriggerProactive,
+  onUnlockSystem,
+}) => {
+  const [inputText, setInputText] = useState('');
+  const [runAsRoot, setRunAsRoot] = useState(false);
+  const [pendingAttachments, setPendingAttachments] = useState<ChatAttachment[]>([]);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+  const [lightbox, setLightbox] = useState<{ src: string; title: string; caption?: string } | null>(
+    null
+  );
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [operatorAvatar, setOperatorAvatar] = useState<string>(MEDIA_ASSETS.avatar_operator);
+  const [nikolaAvatar, setNikolaAvatar] = useState<string>(() => {
+    try {
+      return localStorage.getItem('nikola_mitek_custom_avatar') || MEDIA_ASSETS.avatar_nikola;
+    } catch {
+      return MEDIA_ASSETS.avatar_nikola;
+    }
+  });
+  const [showAvatarPicker, setShowAvatarPicker] = useState(false);
+  const [expandedWidgets, setExpandedWidgets] = useState<Record<string, boolean>>({});
+  const [pendingUserText, setPendingUserText] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const avatarUploadRef = useRef<HTMLInputElement | null>(null);
+  const nikolaAvatarUploadRef = useRef<HTMLInputElement | null>(null);
+  const feedContainerRef = useRef<HTMLDivElement | null>(null);
+  const prevMsgCountRef = useRef<number>(state.chatMessages.length);
+
+  const kernelUnlocked = Boolean(state.kernelRoot?.unlocked && state.kernelRoot?.autoBypassLocksOnRoot);
+  const vpnActive = state.doubleVpn.tunnelActive || Boolean(state.localLockdown?.active) || kernelUnlocked;
+  const primaryOffline = state.vllmHybrid.primary.health === 'OFFLINE';
+
+  useEffect(() => {
+    const container = feedContainerRef.current;
+    if (!container) return;
+    if (state.chatMessages.length > prevMsgCountRef.current || chatSending) {
+      container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+    } else if (state.chatMessages.length > 1) {
+      container.scrollTop = container.scrollHeight;
+    }
+    prevMsgCountRef.current = state.chatMessages.length;
+  }, [state.chatMessages.length, chatSending]);
+
+  useEffect(() => {
+    if (!lightbox) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setLightbox(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [lightbox]);
+
+  const ingestFiles = async (fileList: FileList | File[]) => {
+    setAttachmentError(null);
+    const files = Array.from(fileList);
+    const nextList = [...pendingAttachments];
+
+    for (const file of files) {
+      if (nextList.length >= 4) {
+        setAttachmentError('Maksymalnie 4 załączniki w jednej wiadomości.');
+        break;
+      }
+      if (file.size > MAX_UPLOAD_BYTES) {
+        setAttachmentError(`Plik "${file.name}" przekracza limit 2,5 MB.`);
+        continue;
+      }
+      const mime = (file.type || '').toLowerCase();
+      if (mime === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg')) {
+        setAttachmentError('Pliki SVG są zablokowane ze względów bezpieczeństwa. Użyj PNG/JPEG/WEBP.');
+        continue;
+      }
+
+      if (ALLOWED_IMAGE_MIMES.has(mime)) {
+        const dataUrl = await new Promise<string | null>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(file);
+        });
+        if (dataUrl) {
+          nextList.push({
+            id: `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+            name: file.name,
+            mimeType: mime,
+            sizeBytes: file.size,
+            kind: 'image',
+            dataUrl,
+          });
+        }
+      } else {
+        const text = await file.text().catch(() => '');
+        nextList.push({
+          id: `att-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          name: file.name,
+          mimeType: mime || 'text/plain',
+          sizeBytes: file.size,
+          kind: 'file',
+          textPreview: text.slice(0, 1200),
+        });
+      }
+    }
+
+    setPendingAttachments(nextList);
+  };
+
+  const handleAttachStationPhoto = () => {
+    setAttachmentError(null);
+    if (pendingAttachments.length >= 4) {
+      setAttachmentError('Maksymalnie 4 załączniki w jednej wiadomości.');
+      return;
+    }
+    setPendingAttachments((prev) => [
+      ...prev,
+      {
+        id: `att-station-${Date.now().toString(36)}`,
+        name: 'ue5-orbital-station-bay.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: 248_000,
+        kind: 'image',
+        assetKey: 'ue5_orbital_bay',
+      },
+    ]);
+  };
+
+  const handleSend = async (overrideText?: string, forceRootOverride?: boolean) => {
+    const raw = (overrideText ?? inputText).trim();
+    if ((!raw && pendingAttachments.length === 0) || chatSending || !vpnActive) return;
+
+    const attachmentsToSend = overrideText ? [] : pendingAttachments;
+    const textToSend = raw || 'Przeanalizuj załączony materiał';
+    if (!overrideText) {
+      setInputText('');
+      setPendingAttachments([]);
+    }
+    setAttachmentError(null);
+    setPendingUserText(textToSend);
+
+    try {
+      const res = await onSendChat({
+        text: textToSend,
+        attachments: attachmentsToSend,
+        operatorName: 'Operator',
+        runAsRoot: forceRootOverride ?? runAsRoot,
+      });
+      if (!res.ok && res.error) {
+        setAttachmentError(res.error);
+      }
+    } finally {
+      setPendingUserText(null);
+    }
+  };
+
+  const handleWidgetAction = async (action: ChatActionItem) => {
+    switch (action.actionType) {
+      case 'send-prompt': {
+        if (action.payload) {
+          await handleSend(action.payload, false);
+        }
+        break;
+      }
+      case 'switch-view': {
+        if (action.payload) {
+          onSwitchView(action.payload);
+        }
+        break;
+      }
+      case 'scale-burst': {
+        await onScaleBurst();
+        break;
+      }
+      case 'toggle-failover': {
+        await onToggleFailover(!primaryOffline);
+        break;
+      }
+      case 'sync-system': {
+        await onSyncSystem();
+        break;
+      }
+      case 'verify-vpn': {
+        await onRestoreDoubleVpn();
+        break;
+      }
+    }
+  };
+
+  const handleCopyTerminal = (id: string, text: string) => {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedId(id);
+    window.setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1800);
+  };
+
+  const handleAvatarUpload = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file || !ALLOWED_IMAGE_MIMES.has(file.type.toLowerCase()) || file.size > MAX_UPLOAD_BYTES) {
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setOperatorAvatar(reader.result);
+        setShowAvatarPicker(false);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleNikolaAvatarUpload = async (files: FileList | null) => {
+    const file = files?.[0];
+    if (!file || !ALLOWED_IMAGE_MIMES.has(file.type.toLowerCase()) || file.size > MAX_UPLOAD_BYTES) {
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setNikolaAvatar(reader.result);
+        try {
+          localStorage.setItem('nikola_mitek_custom_avatar', reader.result);
+        } catch {
+          // ignore storage quota errors
+        }
+        setShowAvatarPicker(false);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const renderWidget = (widget: ChatRichWidget) => {
+    switch (widget.kind) {
+      case 'terminal': {
+        const fullCopy = `${widget.prompt} ${widget.command}\n${widget.lines.map((l) => l.text).join('\n')}`;
+        return (
+          <div
+            key={widget.id}
+            className="border border-slate-800 bg-[#05080f] font-mono text-xs overflow-hidden"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-slate-800 bg-[#0a101d]">
+              <div className="flex items-center gap-2 text-slate-200">
+                <Terminal className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span className="font-semibold">{widget.title}</span>
+                <span className="text-slate-500">·</span>
+                <span className="text-cyan-400">{widget.mcpTool}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span
+                  className={
+                    widget.exitCode === 0 ? 'text-emerald-400 tabular-nums' : 'text-rose-400 tabular-nums'
+                  }
+                >
+                  exit {widget.exitCode}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleCopyTerminal(widget.id, fullCopy)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 border border-slate-700 text-[11px] text-slate-300 hover:border-cyan-500 cursor-pointer"
+                >
+                  {copiedId === widget.id ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  {copiedId === widget.id ? 'Skopiowano' : 'Kopiuj'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSend(`/root ${widget.command}`, true)}
+                  disabled={chatSending || !vpnActive}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 border border-emerald-500/50 text-[11px] text-emerald-300 hover:border-emerald-400 disabled:opacity-40 cursor-pointer"
+                >
+                  <RotateCw className="w-3 h-3" />
+                  Ponów jako root
+                </button>
+              </div>
+            </div>
+            <div className="p-3 space-y-1 max-h-60 overflow-y-auto">
+              <div className="text-emerald-400">
+                {widget.prompt} <span className="text-cyan-300">{widget.command}</span>
+              </div>
+              {widget.lines.map((line, i) => (
+                <div
+                  key={`${widget.id}-l-${i}`}
+                  className={`whitespace-pre-wrap break-words ${
+                    line.stream === 'stderr'
+                      ? 'text-rose-400'
+                      : line.stream === 'vllm'
+                        ? 'text-indigo-300'
+                        : line.stream === 'system'
+                          ? 'text-amber-300'
+                          : 'text-slate-200'
+                  }`}
+                >
+                  {line.text}
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      }
+
+      case 'progress':
+        return (
+          <div key={widget.id} className="border border-slate-800 bg-[#07090e] p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-slate-100">{widget.title}</span>
+              <button
+                type="button"
+                onClick={() => handleSend('/root resources', true)}
+                disabled={chatSending || !vpnActive}
+                className="inline-flex items-center gap-1 text-[11px] font-mono text-cyan-400 hover:text-cyan-300 disabled:opacity-40 cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" />
+                Odśwież diagnostykę
+              </button>
+            </div>
+            <div className="space-y-2">
+              {widget.items.map((item) => {
+                const barTone =
+                  item.status === 'warn'
+                    ? 'bg-amber-400'
+                    : item.status === 'active'
+                      ? 'bg-cyan-400'
+                      : 'bg-emerald-400';
+                return (
+                  <div key={item.id} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                      <span className="text-slate-200">{item.label}</span>
+                      <span className="text-slate-400 tabular-nums">
+                        {item.detail} · <span className="text-slate-100">{item.value}%</span>
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 bg-slate-800 overflow-hidden">
+                      <div
+                        className={`h-full ${barTone} transition-all duration-300`}
+                        style={{ width: `${Math.min(100, Math.max(2, item.value))}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+
+      case 'chart':
+        return <InteractiveChartWidget key={widget.id} widget={widget} />;
+
+      case 'image': {
+        const src = widget.dataUrl || resolveMediaAssetUrl(widget.assetKey);
+        if (!src) return null;
+        return (
+          <div key={widget.id} className="border border-slate-800 bg-[#07090e] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setLightbox({ src, title: widget.title, caption: widget.caption })}
+              className="w-full text-left block group cursor-pointer"
+            >
+              <div className="aspect-video w-full max-h-64 overflow-hidden bg-black">
+                <img
+                  src={src}
+                  alt={widget.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover group-hover:scale-[1.01] transition-transform duration-200"
+                />
+              </div>
+              <div className="px-3 py-2 flex items-center justify-between gap-2 border-t border-slate-800">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-slate-100 truncate">{widget.title}</div>
+                  <div className="text-[11px] font-mono text-slate-400 truncate">
+                    {widget.caption}
+                  </div>
+                </div>
+                <span className="text-[11px] font-mono text-cyan-400 shrink-0">Powiększ</span>
+              </div>
+            </button>
+          </div>
+        );
+      }
+
+      case 'metrics':
+        return (
+          <div key={widget.id} className="border border-slate-800 bg-[#07090e] p-3 space-y-2">
+            <div className="text-xs font-semibold text-slate-200">{widget.title}</div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {widget.items.map((item, idx) => {
+                const toneClass =
+                  item.tone === 'emerald'
+                    ? 'text-emerald-300'
+                    : item.tone === 'amber'
+                      ? 'text-amber-300'
+                      : item.tone === 'rose'
+                        ? 'text-rose-300'
+                        : 'text-cyan-300';
+                return (
+                  <div key={`${widget.id}-m-${idx}`} className="border border-slate-800 bg-[#0c121e] p-2.5">
+                    <div className="text-[10px] font-mono text-slate-400">{item.label}</div>
+                    <div className={`mt-0.5 text-sm font-mono font-semibold tabular-nums ${toneClass}`}>
+                      {item.value}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+
+      case 'actions':
+        return (
+          <div key={widget.id} className="space-y-1.5">
+            <div className="text-[11px] font-mono text-slate-400">{widget.title}</div>
+            <div className="flex flex-wrap items-center gap-2">
+              {widget.actions.map((act) => (
+                <button
+                  key={act.id}
+                  type="button"
+                  onClick={() => handleWidgetAction(act)}
+                  disabled={chatSending}
+                  className="px-3 py-1.5 text-xs font-medium border border-cyan-500/50 bg-[#0c1322] text-cyan-200 hover:border-cyan-400 hover:bg-cyan-500/15 disabled:opacity-40 transition-colors cursor-pointer"
+                >
+                  {act.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        );
+    }
+  };
+
+  return (
+    <div
+      className="border border-slate-800 bg-[#0e131d] flex-1 min-h-0 flex flex-col relative overflow-hidden"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setIsDragging(true);
+      }}
+      onDragLeave={() => setIsDragging(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDragging(false);
+        if (e.dataTransfer.files?.length) {
+          void ingestFiles(e.dataTransfer.files);
+        }
+      }}
+    >
+      {/* Drag & Drop Overlay */}
+      {isDragging && (
+        <div className="absolute inset-0 z-20 bg-[#07090e]/92 border-2 border-dashed border-cyan-400 flex flex-col items-center justify-center p-6 text-center pointer-events-none">
+          <ImagePlus className="w-8 h-8 text-cyan-400 mb-2" />
+          <p className="font-display text-base font-semibold text-slate-100">
+            Upuść zdjęcia lub pliki logów dla Nikoli
+          </p>
+          <p className="text-xs font-mono text-slate-400 mt-1">
+            PNG, JPEG, WEBP, GIF, TXT, LOG, JSON, SH, PY (maks. 2,5 MB)
+          </p>
+        </div>
+      )}
+
+      {/* Chat Header: Nikola Mitek Direct Chat (No SSH/MCP Hybrids) */}
+      <div className="border-b border-slate-800 bg-[#0b1019] px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => nikolaAvatarUploadRef.current?.click()}
+            title="Kliknij, aby wgrać nowe zdjęcie awatara Nikoli Mitek"
+            className="shrink-0 group relative cursor-pointer"
+          >
+            <AvatarImg
+              src={nikolaAvatar}
+              alt="Awatar Nikola Mitek"
+              initials="NM"
+              sizeClass="w-11 h-11"
+            />
+          </button>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <h2 className="font-display text-base font-semibold text-slate-100">
+                {state.vllmHybrid.primary.enabled
+                  ? 'Nikola Mitek · Shadow_SI (Mitek_1 + Flota SSH+MCP)'
+                  : 'Nikola Mitek · Shadow_SI (Tryb bezpośredni)'}
+              </h2>
+              <span
+                data-testid="nikola-subagent-status"
+                className={`text-xs font-mono ${
+                  state.localLockdown?.active ? 'text-amber-300' : 'text-emerald-400'
+                }`}
+              >
+                {state.localLockdown?.active
+                  ? 'AIR-GAP AKTYWNY · Czat bezpośredni'
+                  : state.vllmHybrid.primary.enabled
+                    ? `POŁĄCZONO SSH+MCP · Mitek_1 (${state.vllmHybrid.primary.sshTarget}) + Flota (${state.fleet.assets.length} jednostek)`
+                    : 'SWOBODNA ROZMOWA · Tryb bezpośredni'}
+              </span>
+            </div>
+            <p className="text-xs font-mono text-slate-400 truncate mt-0.5">
+              {state.vllmHybrid.primary.enabled
+                ? `Statek Mitek_1 (${state.vllmHybrid.primary.mcpEndpoint}) + ${state.fleet.assets.length} jednostek w module Flota · KERNEL /root · cwd: ${state.kernelRoot?.cwd ?? '~'}`
+                : `Połączenie bezpośrednie z Nikolą Mitek · Zintegrowano z data/shadow-si-state.json + KERNEL /root · cwd: ${state.kernelRoot?.cwd ?? '~'}`}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 relative">
+          <button
+            type="button"
+            onClick={() => setShowAvatarPicker((v) => !v)}
+            className="inline-flex items-center gap-2 px-2.5 py-1.5 text-xs font-mono border border-slate-700 bg-[#131a27] text-slate-200 hover:border-cyan-500 cursor-pointer"
+          >
+            <AvatarImg src={nikolaAvatar} alt="Awatar Nikola Mitek" initials="NM" sizeClass="w-5 h-5" />
+            Awatar Nikoli
+          </button>
+
+          {showAvatarPicker && (
+            <div className="absolute right-0 top-11 z-30 w-72 border border-slate-700 bg-[#0b1019] p-3 space-y-2.5 shadow-xl">
+              <div className="flex items-center justify-between text-xs font-mono text-slate-300">
+                <span>Awatary: Nikola Mitek i Operator</span>
+                <button
+                  type="button"
+                  onClick={() => setShowAvatarPicker(false)}
+                  aria-label="Zamknij wybór awatara"
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="flex flex-col items-center gap-1 p-1.5 border border-cyan-500/50 bg-[#0e1524]">
+                  <img
+                    src={nikolaAvatar}
+                    alt="Nikola Mitek"
+                    referrerPolicy="no-referrer"
+                    className="w-12 h-12 object-cover"
+                  />
+                  <span className="text-[10px] font-mono text-cyan-300">Nikola Mitek</span>
+                </div>
+                <div className="flex flex-col items-center gap-1 p-1.5 border border-slate-800 bg-[#0e1524]">
+                  <img
+                    src={operatorAvatar}
+                    alt="Dowódca"
+                    referrerPolicy="no-referrer"
+                    className="w-12 h-12 object-cover"
+                  />
+                  <span className="text-[10px] font-mono text-slate-300">Operator</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => nikolaAvatarUploadRef.current?.click()}
+                className="w-full py-1.5 text-xs font-mono border border-cyan-500/60 bg-cyan-500/15 text-cyan-200 hover:border-cyan-400 cursor-pointer"
+              >
+                Zmień zdjęcie Nikoli Mitek
+              </button>
+              <button
+                type="button"
+                onClick={() => avatarUploadRef.current?.click()}
+                className="w-full py-1.5 text-xs font-mono border border-slate-700 bg-[#131a27] text-slate-300 hover:border-cyan-500 cursor-pointer"
+              >
+                Zmień zdjęcie operatora
+              </button>
+              <input
+                ref={nikolaAvatarUploadRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                className="hidden"
+                onChange={(e) => handleNikolaAvatarUpload(e.target.files)}
+              />
+              <input
+                ref={avatarUploadRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                className="hidden"
+                onChange={(e) => handleAvatarUpload(e.target.files)}
+              />
+            </div>
+          )}
+
+          {onTriggerProactive && (
+            <button
+              type="button"
+              data-testid="nikola-proactive-btn"
+              onClick={() => void onTriggerProactive()}
+              disabled={proactiveBusy || chatSending}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono border border-cyan-500/50 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20 disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {proactiveBusy ? 'Pisze...' : 'Inicjatywa Nikoli'}
+            </button>
+          )}
+
+          {onUnlockSystem && !state.kernelRoot?.unlocked && (
+            <button
+              type="button"
+              data-testid="chat-unlock-kernel-btn"
+              onClick={() => void onUnlockSystem()}
+              disabled={unlockBusy}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono border border-emerald-500/50 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50 cursor-pointer"
+            >
+              <Unlock className="w-3.5 h-3.5" />
+              Odblokuj /root
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onClearChat}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono border border-slate-700 bg-[#131a27] text-slate-300 hover:border-rose-500/60 hover:text-rose-300 cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Wyczyść czat
+          </button>
+        </div>
+      </div>
+
+      {/* Message Feed */}
+      <div ref={feedContainerRef} className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
+        {state.chatMessages.map((msg: NikolaChatMessage) => {
+          const isUser = msg.role === 'user';
+          const isLucyNotification = msg.role === 'system' && Boolean(msg.notificationMeta);
+
+          if (isLucyNotification && msg.notificationMeta) {
+            const meta = msg.notificationMeta;
+            const accentBorder =
+              meta.severity === 'critical'
+                ? 'border-rose-500/40 border-l-rose-500 bg-rose-950/15'
+                : meta.severity === 'warn'
+                  ? 'border-amber-500/35 border-l-amber-400 bg-amber-950/15'
+                  : 'border-cyan-500/30 border-l-cyan-400 bg-[#08101c]';
+            const sevLabel =
+              meta.severity === 'critical'
+                ? 'ALERT KRYTYCZNY'
+                : meta.severity === 'warn'
+                  ? 'OSTRZEŻENIE'
+                  : 'TELEMETRIA SSH+MCP';
+            const sevTone =
+              meta.severity === 'critical'
+                ? 'text-rose-400'
+                : meta.severity === 'warn'
+                  ? 'text-amber-300'
+                  : 'text-cyan-300';
+            const bodyLines = msg.content.split('\n');
+            const summaryText = bodyLines.slice(1).join('\n') || msg.content;
+
+            return (
+              <article
+                key={msg.id}
+                data-testid="lucy-chat-notification-card"
+                className="flex gap-3.5 items-start"
+              >
+                <AvatarImg
+                  src={MEDIA_ASSETS.avatar_lucy_ship}
+                  alt="Flagowiec Lucy_01"
+                  initials="L1"
+                  sizeClass="w-10 h-10"
+                />
+                <div className={`flex-1 min-w-0 max-w-4xl border border-l-2 px-4 py-3 space-y-2 ${accentBorder}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className={`font-semibold ${sevTone}`}>{sevLabel}</span>
+                      <span className="text-slate-500">·</span>
+                      <span className="text-slate-100 font-semibold">Flagowiec Lucy_01</span>
+                      <span className="text-slate-500">·</span>
+                      <span className="text-slate-300">{meta.subsystemLabel}</span>
+                      <span className="text-slate-500">·</span>
+                      <span className="text-slate-400 tabular-nums">{formatShortTime(msg.ts)}</span>
+                    </div>
+                    <span className="inline-flex items-center gap-1 text-emerald-400">
+                      <Eye className="w-3 h-3" />
+                      Widoczne dla AI
+                    </span>
+                  </div>
+
+                  <div className="text-sm font-semibold text-slate-100">{meta.title}</div>
+                  <p className="text-xs leading-relaxed text-slate-300">{summaryText}</p>
+
+                  <div className="pt-1.5 border-t border-slate-800/70 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-slate-400">
+                      <span className="text-cyan-300">{meta.metricsSnapshot}</span>
+                      <span>·</span>
+                      <span>{meta.sshRoute}</span>
+                      <span>·</span>
+                      <span>{meta.mcpTool}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleSend(
+                          `Nikola, widzisz to powiadomienie z flagowca Lucy_01 (${meta.subsystemLabel}): "${meta.title}"? Przeanalizuj je krótko.`,
+                          false
+                        )
+                      }
+                      disabled={chatSending || !vpnActive}
+                      className="px-2.5 py-1 border border-slate-700 bg-[#0d1421] text-cyan-300 hover:border-cyan-500 disabled:opacity-50 transition-colors cursor-pointer"
+                    >
+                      Zapytaj Nikolę
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          }
+
+          const avatarSrc = isUser
+            ? operatorAvatar
+            : msg.avatarKey === 'avatar_lucy_ship'
+              ? MEDIA_ASSETS.avatar_lucy_ship
+              : nikolaAvatar;
+
+          return (
+            <article
+              key={msg.id}
+              className={`flex gap-3.5 ${isUser ? 'flex-row-reverse' : 'flex-row'}`}
+            >
+              <AvatarImg
+                src={avatarSrc}
+                alt={`Awatar ${msg.senderName}`}
+                initials={isUser ? 'OP' : 'NK'}
+                sizeClass="w-10 h-10"
+              />
+
+              <div className={`flex-1 min-w-0 max-w-4xl space-y-2.5 ${isUser ? 'items-end flex flex-col' : ''}`}>
+                {/* Clean unboxed metadata line */}
+                <div
+                  className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono text-slate-400 ${
+                    isUser ? 'justify-end' : 'justify-start'
+                  }`}
+                >
+                  <span className="text-slate-100 font-semibold">{msg.senderName}</span>
+                  <span>·</span>
+                  <span className="tabular-nums">{formatShortTime(msg.ts)}</span>
+                  {msg.vllmMeta && (
+                    <>
+                      <span>·</span>
+                      <span className={msg.vllmMeta.usedFallback ? 'text-amber-300' : 'text-cyan-400'}>
+                        {msg.vllmMeta.nodeLabel} · {msg.vllmMeta.model}
+                      </span>
+                      <span>·</span>
+                      <span className="tabular-nums">{msg.vllmMeta.latencyMs} ms</span>
+                    </>
+                  )}
+                </div>
+
+                {/* Message Content Bubble */}
+                <div
+                  className={`border px-4 py-3 text-sm leading-relaxed break-words ${
+                    isUser
+                      ? 'border-cyan-500/40 bg-cyan-950/25 text-slate-100 whitespace-pre-wrap'
+                      : 'border-slate-800 bg-[#090e18] text-slate-200 w-full'
+                  }`}
+                >
+                  {isUser ? msg.content : renderFormattedChatText(msg.content)}
+                </div>
+
+                {/* Message Attachments */}
+                {msg.attachments.length > 0 && (
+                  <div className="flex flex-wrap gap-2.5">
+                    {msg.attachments.map((att) => {
+                      const imgSrc = att.dataUrl || resolveMediaAssetUrl(att.assetKey);
+                      if (att.kind === 'image' && imgSrc) {
+                        return (
+                          <button
+                            key={att.id}
+                            type="button"
+                            onClick={() =>
+                              setLightbox({
+                                src: imgSrc,
+                                title: att.name,
+                                caption: `${att.mimeType} · ${formatBytes(att.sizeBytes)}`,
+                              })
+                            }
+                            className="border border-slate-700 bg-[#07090e] overflow-hidden text-left w-48 cursor-pointer hover:border-cyan-500"
+                          >
+                            <img
+                              src={imgSrc}
+                              alt={att.name}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-28 object-cover"
+                            />
+                            <div className="px-2 py-1 text-[10px] font-mono text-slate-300 truncate">
+                              {att.name}
+                            </div>
+                          </button>
+                        );
+                      }
+                      return (
+                        <div
+                          key={att.id}
+                          className="border border-slate-700 bg-[#07090e] p-2.5 max-w-xs space-y-1"
+                        >
+                          <div className="flex items-center gap-1.5 text-xs font-mono text-cyan-300">
+                            <FileText className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{att.name}</span>
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-400">
+                            {formatBytes(att.sizeBytes)}
+                          </div>
+                          {att.textPreview && (
+                            <pre className="text-[10px] font-mono text-slate-300 bg-[#05070c] p-1.5 max-h-20 overflow-hidden whitespace-pre-wrap">
+                              {att.textPreview.slice(0, 180)}
+                            </pre>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Real Subagent Nikola Tool Execution Trace (Proof of Work) */}
+                {msg.subagentMeta && msg.subagentMeta.toolCalls.length > 0 && (() => {
+                  const traceKey = `trace-${msg.id}`;
+                  const traceOpen = expandedWidgets[traceKey] ?? true;
+                  return (
+                    <div
+                      data-testid="nikola-subagent-trace"
+                      className="w-full border border-cyan-500/35 bg-[#070b14] overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedWidgets((prev) => ({
+                            ...prev,
+                            [traceKey]: !(prev[traceKey] ?? true),
+                          }))
+                        }
+                        className="w-full px-3.5 py-2 bg-[#0c1322] border-b border-slate-800/90 flex items-center justify-between gap-2 text-left hover:bg-[#101a2e] transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Cpu className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                          <span className="text-xs font-mono font-semibold text-cyan-200 truncate">
+                            Subagent Nikola · wykonano {msg.subagentMeta.toolCalls.length}{' '}
+                            {msg.subagentMeta.toolCalls.length === 1 ? 'narzędzie' : 'narzędzia'} w projekcie AI Studio
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[11px] font-mono text-slate-400 shrink-0 tabular-nums">
+                          <span>{msg.subagentMeta.model}</span>
+                          <span>·</span>
+                          <span>{msg.subagentMeta.latencyMs} ms</span>
+                          {traceOpen ? (
+                            <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                          )}
+                        </div>
+                      </button>
+
+                      {traceOpen && (
+                        <div className="divide-y divide-slate-800/80">
+                          {msg.subagentMeta.toolCalls.map((call) => (
+                            <div key={call.id} className="px-3.5 py-2 space-y-1 text-xs font-mono">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <Wrench className="w-3 h-3 text-cyan-400 shrink-0" />
+                                  <span className="text-cyan-300 font-semibold">{call.toolName}</span>
+                                  <span className="text-slate-400 truncate">({call.argsSummary})</span>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                                  <span
+                                    className={
+                                      call.status === 'ok'
+                                        ? 'text-emerald-400 font-semibold'
+                                        : 'text-rose-400 font-semibold'
+                                    }
+                                  >
+                                    {call.status === 'ok' ? 'OK' : 'BŁĄD'}
+                                  </span>
+                                  <span className="text-slate-500">{call.durationMs} ms</span>
+                                </div>
+                              </div>
+                              <div className="text-[11px] text-slate-300 bg-[#050810] border border-slate-800/80 px-2.5 py-1.5 break-words">
+                                {call.outputPreview}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+
+                {/* Rich Interactive Widgets */}
+                {msg.widgets.length > 0 && (
+                  <div className="w-full space-y-3">{msg.widgets.map(renderWidget)}</div>
+                )}
+              </div>
+            </article>
+          );
+        })}
+
+        {/* Optimistic user message bubble while Nikola processes */}
+        {chatSending && pendingUserText && (
+          <article className="flex gap-3.5 flex-row-reverse opacity-90">
+            <AvatarImg src={operatorAvatar} alt="Awatar Operator" initials="OP" sizeClass="w-10 h-10" />
+            <div className="flex-1 min-w-0 max-w-4xl space-y-1.5 items-end flex flex-col">
+              <div className="text-[11px] font-mono text-slate-400">
+                <span className="text-slate-100 font-semibold">Operator</span> · teraz
+              </div>
+              <div className="border border-cyan-500/40 bg-cyan-950/25 text-slate-100 px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap break-words">
+                {pendingUserText}
+              </div>
+            </div>
+          </article>
+        )}
+
+        {/* Active Processing Progress Pipeline */}
+        {chatSending && (
+          <div className="border border-cyan-500/40 bg-[#090e18] p-4 space-y-2">
+            <div className="flex items-center justify-between text-xs font-mono text-cyan-300">
+              <span>
+                Nikola Mitek pisze... (Tryb bezpośredni Shadow_SI · bez SSH i MCP)
+              </span>
+              <span className="tabular-nums">Shadow_SI v3.0.0</span>
+            </div>
+          </div>
+        )}
+
+      </div>
+
+      {/* Composer Footer */}
+      <div className="border-t border-slate-800 bg-[#0b1019] p-4 space-y-3">
+        {!vpnActive && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border border-rose-500/50 bg-rose-950/30 px-3.5 py-2.5 text-xs font-mono text-rose-200">
+            <span className="flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
+              Czat zablokowany przez Kill Switch — wymagane połączenie Double VPN.
+            </span>
+            <button
+              type="button"
+              onClick={onRestoreDoubleVpn}
+              className="px-3 py-1 bg-emerald-500 text-slate-950 font-sans font-medium hover:bg-emerald-400 cursor-pointer"
+            >
+              Przywróć tunel Double VPN
+            </button>
+          </div>
+        )}
+
+        {/* Quick Root & Interactive Prompts */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {QUICK_PROMPTS.map((q) => (
+            <button
+              key={q.label}
+              type="button"
+              onClick={() => handleSend(q.text, Boolean(q.root))}
+              disabled={chatSending || !vpnActive}
+              className="px-2.5 py-1 text-[11px] font-mono border border-slate-800 bg-[#07090e] text-slate-300 hover:border-cyan-500/60 hover:text-cyan-300 disabled:opacity-40 transition-colors cursor-pointer"
+            >
+              {q.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Pending Attachments Preview Strip */}
+        {pendingAttachments.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border border-slate-800 bg-[#07090e] p-2">
+            {pendingAttachments.map((att) => {
+              const thumb = att.dataUrl || resolveMediaAssetUrl(att.assetKey);
+              return (
+                <div
+                  key={att.id}
+                  className="flex items-center gap-2 border border-slate-700 bg-[#0e131d] px-2 py-1 text-xs font-mono text-slate-200"
+                >
+                  {att.kind === 'image' && thumb ? (
+                    <img
+                      src={thumb}
+                      alt={att.name}
+                      referrerPolicy="no-referrer"
+                      className="w-7 h-7 object-cover"
+                    />
+                  ) : (
+                    <FileText className="w-4 h-4 text-cyan-400" />
+                  )}
+                  <span className="max-w-[140px] truncate">{att.name}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPendingAttachments((prev) => prev.filter((item) => item.id !== att.id))
+                    }
+                    aria-label={`Usuń załącznik ${att.name}`}
+                    className="text-slate-400 hover:text-rose-400 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {attachmentError && (
+          <div className="text-xs font-mono text-rose-400">{attachmentError}</div>
+        )}
+
+        {/* Composer Controls */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void handleSend();
+          }}
+          className="space-y-2.5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setRunAsRoot((v) => !v)}
+                aria-pressed={runAsRoot}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono border transition-colors cursor-pointer ${
+                  runAsRoot
+                    ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300'
+                    : 'border-slate-700 bg-[#07090e] text-slate-300 hover:border-slate-500'
+                }`}
+              >
+                <Terminal className="w-3.5 h-3.5" />
+                {runAsRoot ? 'Tryb root@Linux_Shadow_SI_VM: AKTYWNY' : 'Tryb root'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={!vpnActive}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono border border-slate-700 bg-[#07090e] text-slate-300 hover:border-cyan-500 disabled:opacity-40 cursor-pointer"
+              >
+                <Paperclip className="w-3.5 h-3.5" />
+                Dodaj plik / zdjęcie
+              </button>
+
+              <button
+                type="button"
+                onClick={handleAttachStationPhoto}
+                disabled={!vpnActive}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono border border-slate-700 bg-[#07090e] text-slate-300 hover:border-cyan-500 disabled:opacity-40 cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                Dołącz zdjęcie stacji UE5
+              </button>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.json,.log,.csv,.sh,.py,.ts,.yaml,.yml"
+                className="hidden"
+                onChange={(e) => {
+                  if (e.target.files?.length) {
+                    void ingestFiles(e.target.files);
+                    e.target.value = '';
+                  }
+                }}
+              />
+            </div>
+
+            <span className="text-[11px] font-mono text-slate-500">
+              Enter wysyła · Shift+Enter nowa linia · Wklej obraz z schowka (Ctrl+V)
+            </span>
+          </div>
+
+          <div className="flex items-stretch gap-2.5">
+            <label htmlFor="nikola-chat-input" className="sr-only">
+              Wiadomość do Nikoli lub polecenie root na Linux_Shadow_SI_VM
+            </label>
+            <textarea
+              id="nikola-chat-input"
+              rows={2}
+              value={inputText}
+              disabled={!vpnActive || chatSending}
+              onChange={(e) => setInputText(e.target.value)}
+              onPaste={(e) => {
+                const files = Array.from(e.clipboardData.files || []);
+                if (files.length > 0) {
+                  e.preventDefault();
+                  void ingestFiles(files);
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void handleSend();
+                }
+              }}
+              placeholder={
+                runAsRoot
+                  ? `root@Linux_Shadow_SI_VM:${state.kernelRoot?.cwd ?? '~'}# każde polecenie Linux, bash lub zadanie /root (np. cat /proc/version, ls -la data/)...`
+                  : 'Wydaj polecenie /root lub porozmawiaj z Subagentem Nikolą w AI Studio (np. /root uname -a, przeanalizuj data/, włącz tryb proaktywny)...'
+              }
+              className="flex-1 px-3.5 py-2.5 text-sm font-mono bg-[#07090e] border border-slate-700 text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 resize-none disabled:opacity-50"
+            />
+            <button
+              type="submit"
+              disabled={!vpnActive || chatSending || (!inputText.trim() && pendingAttachments.length === 0)}
+              className="inline-flex items-center justify-center gap-2 px-5 bg-cyan-500 text-slate-950 font-medium text-sm hover:bg-cyan-400 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Send className="w-4 h-4" />
+              Wyślij
+            </button>
+          </div>
+        </form>
+      </div>
+
+      {/* Image Lightbox Modal */}
+      {lightbox && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightbox.title}
+          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-6"
+          onClick={() => setLightbox(null)}
+        >
+          <div
+            className="max-w-4xl w-full border border-slate-700 bg-[#090e18] overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-800">
+              <div>
+                <div className="text-sm font-medium text-slate-100">{lightbox.title}</div>
+                {lightbox.caption && (
+                  <div className="text-xs font-mono text-slate-400">{lightbox.caption}</div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setLightbox(null)}
+                aria-label="Zamknij podgląd zdjęcia"
+                className="p-1.5 border border-slate-700 text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <img
+              src={lightbox.src}
+              alt={lightbox.title}
+              referrerPolicy="no-referrer"
+              className="w-full max-h-[75vh] object-contain bg-black"
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

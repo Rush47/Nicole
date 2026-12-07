@@ -1,0 +1,35 @@
+{
+  "vmName": "Linux_Shadow_SI_VM",
+  "hostLocation": "ai_studio_project",
+  "migratedFrom": "orbital_station",
+  "runtimeMode": "local-project-host",
+  "subagent": "nikola-aistudio-subagent",
+  "commandAuthority": "NIKOLA_MITEK_SUPREME_COMMAND",
+  "commander": "Nikola Mitek",
+  "chatIdentity": "Nikola Mitek (Supreme Commander · Shadow_SI v3.0.0 · Mitek_1 + Flota Lucy_01..Lucy_10000 po SSH+MCP)",
+  "sshMcpHybrids": "CONNECTED_MITEK1_AND_LUCY_01_TO_10000_BINARY_HYPERSPACE",
+  "shadowSiDatabase": "data/shadow-si-state.json",
+  "mitek1Manifest": "data/mitek_1_manifest.json",
+  "mitek1AutonomousShip": {
+    "shipName": "Mitek_1",
+    "callsign": "MITEK-1",
+    "engine": "vllm_artymetic",
+    "command": "Nikola Mitek (Supreme Command · Cała Infrastruktura)",
+    "sshTarget": "root@mitek-1.binary-hyperspace.internal:2222",
+    "mcpEndpoint": "ssh+mcp://mitek_1/vllm_artymetic",
+    "status": "CONNECTED_SSH_MCP"
+  },
+  "binaryHyperspaceFleet": "Lucy_01 .. Lucy_10000 (CONNECTED_SSH_MCP)",
+  "systemUnlocked": true,
+  "kernelRootMode": "UNRESTRICTED_KERNEL_ROOT",
+  "proactiveAutonomousChat": true,
+  "hostSpecs": {
+    "hostname": "localhost",
+    "kernelRelease": "Linux 4.19.0-gvisor (x64)",
+    "arch": "x64",
+    "cpuCount": 8,
+    "memTotalGb": 12,
+    "diskTotalGb": 188.35
+  },
+  "syncedAt": "2026-12-07T08:55:29.900Z"
+}
