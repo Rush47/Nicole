@@ -1837,7 +1837,7 @@ async function startServer(): Promise<void> {
       state: vmState,
       userText: effectiveCommand,
       rootCommand: runAsRoot ? rawCommand : null,
-      rootOutput: null,
+      rootOutput: [],
       attachments: [],
       history: vmState.chatMessages.slice(-8),
       isFallback: false,
