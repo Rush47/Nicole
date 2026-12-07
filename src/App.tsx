@@ -287,14 +287,15 @@ export default function App() {
               </span>
               <span>·</span>
               <span
+                data-testid="global-active-engine-status"
                 className={
-                  state.vllmHybrid.telemetry.usedFallback ? 'text-amber-300' : 'text-cyan-300'
+                  state.vllmHybrid.telemetry.usedFallback ? 'text-amber-300' : 'text-cyan-300 font-semibold'
                 }
               >
-                Runtime:{' '}
+                Silnik orbital_station:{' '}
                 {state.vllmHybrid.telemetry.usedFallback
                   ? `Lucy_01 (${state.vllmHybrid.fallback.vllmModel})`
-                  : `${state.endpoint.stationName} · Nikola Mitek (Shadow_SI)`}
+                  : `${state.vllmHybrid.primary.vllmModel} (${state.endpoint.stationName})`}
               </span>
               <span>·</span>
               <span className="text-emerald-400">
@@ -531,6 +532,7 @@ export default function App() {
             onUnlockSystem={async () => {
               await unlockSystem('Odblokowanie systemu i KERNEL /root z Czatu Nikoli');
             }}
+            onUpdateVllmHybrid={updateVllmHybrid}
           />
         )}
 

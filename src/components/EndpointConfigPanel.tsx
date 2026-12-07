@@ -20,6 +20,7 @@ import {
   getVllmModelSpec,
   OPTIMAL_FALLBACK_VLLM_MODEL,
   OPTIMAL_PRIMARY_VLLM_MODEL,
+  ORBITAL_ULTRA_COGNITION_MODEL,
   VLLM_MODEL_CATALOG,
 } from '../core/vllmHybrid';
 import type {
@@ -344,6 +345,31 @@ export const EndpointConfigPanel: React.FC<EndpointConfigPanelProps> = ({
       setHybridFeedback({
         kind: 'err',
         text: res.error || 'Nie udało się zastosować optymalnych modeli vLLM.',
+      });
+    }
+  };
+
+  const handleActivateOrbitalEngine = async () => {
+    setSavingHybrid(true);
+    setHybridFeedback(null);
+    setPrimaryModel(ORBITAL_ULTRA_COGNITION_MODEL);
+    const res = await onSaveVllmHybrid({
+      primary: {
+        vllmModel: ORBITAL_ULTRA_COGNITION_MODEL,
+        health: 'ONLINE',
+        enabled: true,
+      },
+    });
+    setSavingHybrid(false);
+    if (res.ok) {
+      setHybridFeedback({
+        kind: 'ok',
+        text: `Aktywowano nowy silnik z orbital_station: ${ORBITAL_ULTRA_COGNITION_MODEL} (v.3.0.0-PRO · Binarna Hiperprzestrzeń · akceleracja Lucy_01–10000).`,
+      });
+    } else {
+      setHybridFeedback({
+        kind: 'err',
+        text: res.error || 'Nie udało się aktywować silnika Orbital_VLLM_Ultra_Cognition.',
       });
     }
   };
@@ -992,6 +1018,12 @@ export const EndpointConfigPanel: React.FC<EndpointConfigPanelProps> = ({
                 <dd className="text-slate-200 text-right">{state.endpoint.ipAddress}</dd>
               </div>
               <div className="py-2.5 flex justify-between gap-4">
+                <dt className="text-slate-400">Silnik AI (orbital_station)</dt>
+                <dd className="text-emerald-300 font-semibold text-right">
+                  {state.vllmHybrid.primary.vllmModel}
+                </dd>
+              </div>
+              <div className="py-2.5 flex justify-between gap-4">
                 <dt className="text-slate-400">Aktywny potok vLLM</dt>
                 <dd className="text-cyan-400 text-right">
                   {state.vllmHybrid.telemetry.activeNodeLabel}
@@ -1149,7 +1181,7 @@ export const EndpointConfigPanel: React.FC<EndpointConfigPanelProps> = ({
                 htmlFor="primary-vllm-preset"
                 className="block text-[11px] font-mono text-slate-400 uppercase"
               >
-                Katalog modeli vLLM (orbital_station · 48 GiB VRAM)
+                Katalog modeli vLLM (orbital_station · Mitek_1 · wybór #1: Orbital_VLLM_Ultra_Cognition)
               </label>
               <select
                 id="primary-vllm-preset"
@@ -1324,6 +1356,16 @@ export const EndpointConfigPanel: React.FC<EndpointConfigPanelProps> = ({
             Zewnętrzne klucze i adresy serwerowe vLLM/MCP są wczytywane wyłącznie po stronie serwera ze zmiennych środowiskowych (.env).
           </p>
           <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              data-testid="activate-orbital-engine-btn"
+              onClick={handleActivateOrbitalEngine}
+              disabled={savingHybrid}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-emerald-500/60 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50 transition-colors cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Aktywuj Orbital_VLLM_Ultra_Cognition (orbital_station)
+            </button>
             <button
               type="button"
               onClick={handleApplyOptimalModels}

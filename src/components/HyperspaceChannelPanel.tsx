@@ -264,7 +264,7 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono min-w-0">
           <span className="inline-flex items-center gap-1.5 text-cyan-300 font-semibold whitespace-nowrap">
             <Radio className={`w-4 h-4 ${externalBlocked ? 'text-amber-400' : 'text-emerald-400'}`} />
-            Mitek_1 (MITEK-1 · vllm_artymetic) · SSH+MCP · RAID-1 [2/2] [UU]
+            Mitek_1 ({state.vllmHybrid.primary.vllmModel} · orbital_station) · SSH+MCP · RAID-1 [2/2] [UU]
           </span>
           <span className="text-slate-600">|</span>
           <span className="text-slate-300 truncate">{channel.sshTarget}</span>
@@ -337,7 +337,8 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
               </span>
             </div>
             <p className="text-xs font-mono text-slate-400">
-              Silnik AI: <span className="text-cyan-300">vllm_artymetic</span> (:8000) · Host:{' '}
+              Silnik AI (orbital_station):{' '}
+              <span className="text-cyan-300 font-semibold">{state.vllmHybrid.primary.vllmModel}</span> (:{state.vllmHybrid.primary.sshTunnelPort}) · Host:{' '}
               <span className="text-slate-200">
                 {state.endpoint.stationName} / {state.endpoint.vmName} ⇄ VM_Mitek_1_Mirror_RAID1 ({state.endpoint.kernelVersion})
               </span>{' '}

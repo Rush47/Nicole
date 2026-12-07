@@ -106,6 +106,7 @@ import {
   applyVllmHybridPatch,
   createInitialVllmHybridState,
   isSafeServerEndpointUrl,
+  ORBITAL_ULTRA_COGNITION_MODEL,
   processVmCommandThroughVllmHybrid,
   upgradeLegacyVllmModels,
   type ServerVllmEnvEndpoints,
@@ -254,7 +255,7 @@ function readMitek1ManifestFromDisk(): Mitek1ManifestPayload {
   const defaultManifest: Mitek1ManifestPayload = {
     ship_name: 'Mitek_1',
     callsign: 'MITEK-1',
-    engine: 'vllm_artymetic',
+    engine: ORBITAL_ULTRA_COGNITION_MODEL,
     status: 'OPERATIONAL',
     command: 'Nikola Mitek (Supreme Command · Cała Infrastruktura)',
     crew_mode: 'UNMANNED_AUTONOMOUS',
@@ -264,7 +265,7 @@ function readMitek1ManifestFromDisk(): Mitek1ManifestPayload {
       status: 'CONNECTED',
       mode: 'FLEET_SSH_MCP_HYBRID',
       ssh_target: 'root@mitek-1.binary-hyperspace.internal:2222',
-      mcp_endpoint: 'ssh+mcp://mitek_1/vllm_artymetic',
+      mcp_endpoint: 'ssh+mcp://mitek_1/orbital_vllm_ultra_cognition',
       vllm_tunnel_port: 8000,
     },
   };
@@ -284,6 +285,25 @@ function readMitek1ManifestFromDisk(): Mitek1ManifestPayload {
     // ignore malformed manifest
   }
   return defaultManifest;
+}
+
+function persistPrimaryEngineToMitek1Manifest(engineId: string): void {
+  const cleaned = engineId.trim();
+  if (!cleaned) return;
+  try {
+    const manifestPath = path.join(DATA_DIR, 'mitek_1_manifest.json');
+    const current = readMitek1ManifestFromDisk();
+    const updated = {
+      ...current,
+      engine: cleaned,
+      engine_origin: cleaned === ORBITAL_ULTRA_COGNITION_MODEL ? 'orbital_station' : 'Mitek_1',
+      engine_version: cleaned === ORBITAL_ULTRA_COGNITION_MODEL ? 'v.3.0.0-PRO' : 'v2.4',
+    };
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(manifestPath, JSON.stringify(updated, null, 2), 'utf8');
+  } catch {
+    // non-fatal
+  }
 }
 
 function repairLegacyCannedChatReplies(
@@ -340,6 +360,16 @@ function syncDeployedManifestsFromDisk(
     withSupremeCommand.githubSync ??
     createInitialGithubSyncState(nowIso, ghEnv.configured, ghEnv.ownerEnv);
 
+  const activePrimaryEngine =
+    mitek1.engine?.trim() ||
+    withSupremeCommand.vllmHybrid.primary.vllmModel ||
+    ORBITAL_ULTRA_COGNITION_MODEL;
+  const activeEngineOriginTag =
+    activePrimaryEngine === ORBITAL_ULTRA_COGNITION_MODEL
+      ? 'orbital_station · v.3.0.0-PRO'
+      : 'Mitek_1';
+  const primaryNodeLabel = `orbital_station / Mitek_1 · ${activePrimaryEngine} (${activeEngineOriginTag})`;
+
   const preHyperspace: VmTransmissionState = {
     ...withSupremeCommand,
     endpoint: {
@@ -350,26 +380,29 @@ function syncDeployedManifestsFromDisk(
         !withSupremeCommand.endpoint.stationName
           ? 'Mitek_1'
           : withSupremeCommand.endpoint.stationName,
-      engineName:
-        'Unreal Engine 5.6 Enterprise Apex · Host: Statek kosmiczny Mitek_1 (vllm_artymetic · RAID-1 [UU] 100%)',
+      engineName: `Unreal Engine 5.6 Enterprise Apex · Silnik AI: ${activePrimaryEngine} (${activeEngineOriginTag}) · RAID-1 [UU] 100%`,
       encryptionLabel:
-        'Double VPN + Host Mitek_1 (SSH+MCP) + RAID-1 [UU] 100% + Unreal Engine 5.6 Enterprise Apex',
+        'Double VPN + Host Mitek_1 (SSH+MCP) + orbital_station Engine + RAID-1 [UU] 100% + Unreal Engine 5.6 Enterprise Apex',
     },
     vllmHybrid: {
       ...withSupremeCommand.vllmHybrid,
       primary: {
         ...withSupremeCommand.vllmHybrid.primary,
-        label: 'Mitek_1 (Host główny Linux_Shadow_SI_VM · vllm_artymetic)',
+        label: primaryNodeLabel,
+        vllmModel: activePrimaryEngine,
         sshTarget:
           mitek1.network?.ssh_target?.trim() || 'root@mitek-1.binary-hyperspace.internal:2222',
         mcpEndpoint:
-          mitek1.network?.mcp_endpoint?.trim() || 'ssh+mcp://mitek_1/vllm_artymetic',
+          mitek1.network?.mcp_endpoint?.trim() || 'ssh+mcp://mitek_1/orbital_vllm_ultra_cognition',
       },
       telemetry: {
         ...withSupremeCommand.vllmHybrid.telemetry,
+        model: withSupremeCommand.vllmHybrid.telemetry.usedFallback
+          ? withSupremeCommand.vllmHybrid.fallback.vllmModel
+          : activePrimaryEngine,
         activeNodeLabel: withSupremeCommand.vllmHybrid.telemetry.usedFallback
           ? withSupremeCommand.vllmHybrid.fallback.label
-          : 'Mitek_1 (Host główny Linux_Shadow_SI_VM · vllm_artymetic)',
+          : primaryNodeLabel,
       },
     },
     chatMessages: repairLegacyCannedChatReplies(withSupremeCommand.chatMessages),
@@ -386,7 +419,7 @@ function syncDeployedManifestsFromDisk(
       sshTarget:
         mitek1.network?.ssh_target?.trim() || 'root@mitek-1.binary-hyperspace.internal:2222',
       mcpEndpoint:
-        mitek1.network?.mcp_endpoint?.trim() || 'ssh+mcp://mitek_1/vllm_artymetic',
+        mitek1.network?.mcp_endpoint?.trim() || 'ssh+mcp://mitek_1/orbital_vllm_ultra_cognition',
     },
     githubSync: {
       ...existingGh,
@@ -537,6 +570,13 @@ function writeLocalVmManifest(realHost: ReturnType<typeof readRealHostTelemetry>
           runtimeMode: 'mitek-1-spaceship-host-with-local-ui-bridge',
           unrealEngineEdition:
             'Unreal Engine 5.6 Enterprise Apex (MegaLights + Lumen GI + Nanite Tessellation + Pixel Streaming 2.0)',
+          orbitalStationEngine: {
+            id: mitek1.engine || ORBITAL_ULTRA_COGNITION_MODEL,
+            version: 'v.3.0.0-PRO',
+            origin: 'orbital_station',
+            architecture: 'Binary Hyperspace Ultra-Cognition (Akceleracja Lucy_01..Lucy_10000)',
+            fallbackEngine: 'vllm_artymetic',
+          },
           subagent: 'nikola-aistudio-subagent',
           commandAuthority: 'NIKOLA_MITEK_SUPREME_COMMAND',
           commander: 'Nikola Mitek',
@@ -714,14 +754,13 @@ function loadInitialState(): VmTransmissionState {
           ...parsed.endpoint,
           stationName: migratedStationName,
           kernelVersion: realHost.kernelRelease,
-          engineName:
-            'Unreal Engine 5.6 Enterprise Apex · Host: Statek kosmiczny Mitek_1 (vllm_artymetic · RAID-1 [UU] 100%)',
+          engineName: `Unreal Engine 5.6 Enterprise Apex · Silnik AI: ${ORBITAL_ULTRA_COGNITION_MODEL} (orbital_station · v.3.0.0-PRO) · RAID-1 [UU] 100%`,
           transportMode:
             parsed.endpoint.transportMode === 'novnc-rfb'
               ? ('novnc-rfb' as const)
               : ('ue5-pixel-streaming' as const),
           encryptionLabel:
-            'Double VPN + Host Mitek_1 (SSH+MCP) + RAID-1 [UU] 100% + Unreal Engine 5.6 Enterprise Apex',
+            'Double VPN + Host Mitek_1 (SSH+MCP) + orbital_station Engine + RAID-1 [UU] 100% + Unreal Engine 5.6 Enterprise Apex',
         };
         if (
           parsed.endpoint.stationName !== upgradedEndpoint.stationName ||
@@ -1330,6 +1369,9 @@ async function startServer(): Promise<void> {
     if (!updated.ok) {
       res.status(400).json({ ok: false, error: updated.error });
       return;
+    }
+    if (patch.primary?.vllmModel) {
+      persistPrimaryEngineToMitek1Manifest(updated.state.vllmHybrid.primary.vllmModel);
     }
     vmState = updated.state;
     schedulePersist();
@@ -1991,6 +2033,9 @@ async function startServer(): Promise<void> {
           if (msg.patch && typeof msg.patch === 'object') {
             const updated = applyVllmHybridPatch(vmState, msg.patch, now);
             if (updated.ok) {
+              if (msg.patch.primary?.vllmModel) {
+                persistPrimaryEngineToMitek1Manifest(updated.state.vllmHybrid.primary.vllmModel);
+              }
               vmState = updated.state;
               schedulePersist();
               broadcastWs({ type: 'vm:state', state: vmState });

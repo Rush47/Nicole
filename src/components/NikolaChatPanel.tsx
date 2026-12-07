@@ -22,12 +22,14 @@ import {
   X,
 } from 'lucide-react';
 import { MEDIA_ASSETS, resolveMediaAssetUrl } from '../constants/mediaAssets';
+import { VLLM_MODEL_CATALOG } from '../core/vllmHybrid';
 import type {
   ChatActionItem,
   ChatAttachment,
   ChatRichWidget,
   ChatSendPayload,
   NikolaChatMessage,
+  VllmHybridPatch,
   VmTransmissionState,
 } from '../types/transmission';
 
@@ -53,6 +55,7 @@ interface NikolaChatPanelProps {
   onRestoreDoubleVpn: () => Promise<void>;
   onTriggerProactive?: () => Promise<{ ok: boolean; error?: string }>;
   onUnlockSystem?: () => Promise<void>;
+  onUpdateVllmHybrid?: (patch: VllmHybridPatch) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const ALLOWED_IMAGE_MIMES = new Set([
@@ -834,13 +837,43 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
             </div>
             <p className="text-xs font-mono text-slate-400 truncate mt-0.5">
               {state.vllmHybrid.primary.enabled
-                ? `Statek Mitek_1 (${state.vllmHybrid.primary.mcpEndpoint}) + ${state.fleet.assets.length} jednostek w module Flota · KERNEL /root · cwd: ${state.kernelRoot?.cwd ?? '~'}`
+                ? `Silnik orbital_station: ${state.vllmHybrid.primary.vllmModel} · Statek Mitek_1 (${state.vllmHybrid.primary.mcpEndpoint}) · Flota (${state.fleet.assets.length}) · KERNEL /root`
                 : `Połączenie bezpośrednie z Nikolą Mitek · Zintegrowano z data/shadow-si-state.json + KERNEL /root · cwd: ${state.kernelRoot?.cwd ?? '~'}`}
             </p>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 relative">
+          {onUpdateVllmHybrid && (
+            <label className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-mono border border-cyan-500/50 bg-[#0d1524] text-cyan-200">
+              <Cpu className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <span className="sr-only">Aktywny silnik orbital_station</span>
+              <select
+                aria-label="Aktywny silnik orbital_station"
+                data-testid="chat-engine-select"
+                value={state.vllmHybrid.primary.vllmModel}
+                onChange={(e) => {
+                  void onUpdateVllmHybrid({
+                    primary: { vllmModel: e.target.value, enabled: true, health: 'ONLINE' },
+                  });
+                }}
+                className="bg-transparent text-xs font-mono text-cyan-200 focus:outline-none cursor-pointer max-w-[230px]"
+              >
+                {VLLM_MODEL_CATALOG.map((m) => (
+                  <option key={m.id} value={m.id} className="bg-[#0b1019] text-slate-100">
+                    {m.id === 'Orbital_VLLM_Ultra_Cognition'
+                      ? 'Orbital_VLLM_Ultra_Cognition (orbital_station · v.3.0.0-PRO)'
+                      : m.id}
+                  </option>
+                ))}
+                {!VLLM_MODEL_CATALOG.some((m) => m.id === state.vllmHybrid.primary.vllmModel) && (
+                  <option value={state.vllmHybrid.primary.vllmModel} className="bg-[#0b1019] text-slate-100">
+                    {state.vllmHybrid.primary.vllmModel}
+                  </option>
+                )}
+              </select>
+            </label>
+          )}
           <button
             type="button"
             onClick={() => setShowAvatarPicker((v) => !v)}

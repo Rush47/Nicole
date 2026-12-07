@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRightLeft, Check, Copy, CornerDownLeft, Trash2, Unlock } from 'lucide-react';
-import { getVllmModelSpec } from '../core/vllmHybrid';
+import { getVllmModelSpec, VLLM_MODEL_CATALOG } from '../core/vllmHybrid';
 import type { VllmHybridPatch, VmTransmissionState } from '../types/transmission';
 
 interface VmConsolePanelProps {
@@ -153,6 +153,28 @@ export const VmConsolePanel: React.FC<VmConsolePanelProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <select
+            aria-label="Silnik AI w konsoli VM"
+            data-testid="console-engine-select"
+            value={primary.vllmModel}
+            onChange={(e) => {
+              void onUpdateVllmHybrid({
+                primary: { vllmModel: e.target.value, enabled: true, health: 'ONLINE' },
+              });
+            }}
+            className="px-2.5 py-1.5 text-xs font-mono border border-cyan-500/50 bg-[#0b1019] text-cyan-200 cursor-pointer max-w-[240px]"
+          >
+            {VLLM_MODEL_CATALOG.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.id === 'Orbital_VLLM_Ultra_Cognition'
+                  ? 'Orbital_VLLM_Ultra_Cognition (orbital_station)'
+                  : m.id}
+              </option>
+            ))}
+            {!VLLM_MODEL_CATALOG.some((m) => m.id === primary.vllmModel) && (
+              <option value={primary.vllmModel}>{primary.vllmModel}</option>
+            )}
+          </select>
           {onUnlockSystem && (
             <button
               type="button"

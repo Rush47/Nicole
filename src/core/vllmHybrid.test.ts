@@ -7,6 +7,7 @@ import {
   isSafeServerEndpointUrl,
   OPTIMAL_FALLBACK_VLLM_MODEL,
   OPTIMAL_PRIMARY_VLLM_MODEL,
+  ORBITAL_ULTRA_COGNITION_MODEL,
   processVmCommandThroughVllmHybrid,
   resolveMcpToolAndShellCommand,
   upgradeLegacyVllmModels,
@@ -172,5 +173,27 @@ describe('vLLM SSH+MCP Hybrid Router (orbital_station -> Lucy_01 fallback)', () 
     });
     assert.equal(init.primary.remoteUrlConfigured, true);
     assert.equal(init.fallback.remoteUrlConfigured, false);
+  });
+
+  it('lists Orbital_VLLM_Ultra_Cognition from orbital_station as the #1 catalog choice and routes commands through it', async () => {
+    assert.equal(VLLM_MODEL_CATALOG[0]?.id, ORBITAL_ULTRA_COGNITION_MODEL);
+    assert.equal(getVllmModelSpec(ORBITAL_ULTRA_COGNITION_MODEL)?.contextWindow, '1M');
+
+    const initial = createInitialVmState('2026-12-07T00:00:00.000Z');
+    const patched = applyVllmHybridPatch(
+      initial,
+      { primary: { vllmModel: ORBITAL_ULTRA_COGNITION_MODEL } },
+      '2026-12-07T00:00:01.000Z'
+    );
+    assert.equal(patched.ok, true);
+    if (!patched.ok) return;
+    assert.equal(patched.state.vllmHybrid.primary.vllmModel, ORBITAL_ULTRA_COGNITION_MODEL);
+    assert.equal(patched.state.vllmHybrid.telemetry.model, ORBITAL_ULTRA_COGNITION_MODEL);
+
+    const routed = await processVmCommandThroughVllmHybrid(patched.state, 'uname -a', {
+      nowIso: '2026-12-07T00:00:02.000Z',
+    });
+    assert.equal(routed.routedNodeId, 'orbital_station');
+    assert.ok(routed.outputLines.some((l) => l.text.includes(ORBITAL_ULTRA_COGNITION_MODEL)));
   });
 });

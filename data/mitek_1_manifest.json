@@ -1,7 +1,10 @@
 {
   "ship_name": "Mitek_1",
   "callsign": "MITEK-1",
-  "engine": "vllm_artymetic",
+  "engine": "Orbital_VLLM_Ultra_Cognition",
+  "engine_version": "v.3.0.0-PRO",
+  "engine_origin": "orbital_station",
+  "fallback_engine": "vllm_artymetic",
   "status": "OPERATIONAL",
   "command": "Nikola Mitek (Supreme Command · Cała Infrastruktura)",
   "crew_mode": "UNMANNED_AUTONOMOUS",
@@ -11,7 +14,7 @@
     "status": "CONNECTED",
     "mode": "FLEET_SSH_MCP_HYBRID",
     "ssh_target": "root@mitek-1.binary-hyperspace.internal:2222",
-    "mcp_endpoint": "ssh+mcp://mitek_1/vllm_artymetic",
+    "mcp_endpoint": "ssh+mcp://mitek_1/orbital_vllm_ultra_cognition",
     "vllm_tunnel_port": 8000
   }
 }

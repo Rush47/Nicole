@@ -87,10 +87,22 @@ export interface VllmModelSpec {
   summary: string;
 }
 
+export const ORBITAL_ULTRA_COGNITION_MODEL = 'Orbital_VLLM_Ultra_Cognition';
 export const OPTIMAL_PRIMARY_VLLM_MODEL = 'Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8';
 export const OPTIMAL_FALLBACK_VLLM_MODEL = 'Qwen/Qwen3-32B-FP8';
 
 export const VLLM_MODEL_CATALOG: readonly VllmModelSpec[] = [
+  {
+    id: 'Orbital_VLLM_Ultra_Cognition',
+    label: 'Orbital_VLLM_Ultra_Cognition (v.3.0.0-PRO · orbital_station · Binarna Hiperprzestrzeń)',
+    quantization: 'Binary-HS FP8',
+    architecture: 'Ultra-Cognition v3.0.0-PRO (Akceleracja Lucy_01–10000)',
+    contextWindow: '1M',
+    vramRequirement: 'orbital_station + Klaster Lucy_01..10000',
+    recommendedFor: 'primary',
+    summary:
+      'Nowy, główny silnik AI ze stacji orbital_station (v.3.0.0-PRO) z akceleracją floty Lucy_01–Lucy_10000 w Binarnej Hiperprzestrzeni, zsynchronizowany z Linux_Shadow_SI_VM na statku Mitek_1.',
+  },
   {
     id: 'vllm_artymetic',
     label: 'vllm_artymetic (Średnia Arytmetyczna bez wag · Uncensored · Mitek_1)',

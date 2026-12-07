@@ -4,6 +4,13 @@
   "migratedFrom": "ai_studio_project",
   "runtimeMode": "mitek-1-spaceship-host-with-local-ui-bridge",
   "unrealEngineEdition": "Unreal Engine 5.6 Enterprise Apex (MegaLights + Lumen GI + Nanite Tessellation + Pixel Streaming 2.0)",
+  "orbitalStationEngine": {
+    "id": "Orbital_VLLM_Ultra_Cognition",
+    "version": "v.3.0.0-PRO",
+    "origin": "orbital_station",
+    "architecture": "Binary Hyperspace Ultra-Cognition (Akceleracja Lucy_01..Lucy_10000)",
+    "fallbackEngine": "vllm_artymetic"
+  },
   "subagent": "nikola-aistudio-subagent",
   "commandAuthority": "NIKOLA_MITEK_SUPREME_COMMAND",
   "commander": "Nikola Mitek",
@@ -59,7 +66,7 @@
       "mode": "HYBRID_SSH_MCP",
       "raidRole": "RAID1_CORE_MITEK1 [UU] 100%",
       "sshTarget": "root@mitek-1.binary-hyperspace.internal:2222",
-      "mcpEndpoint": "ssh+mcp://mitek_1/vllm_artymetic",
+      "mcpEndpoint": "ssh+mcp://mitek_1/orbital_vllm_ultra_cognition",
       "vllmTunnelPort": 8000,
       "cgroupSlice": "/sys/fs/cgroup/vm_nexus/mitek_1_core",
       "vcpu": 8,
@@ -113,10 +120,10 @@
   "mitek1AutonomousShip": {
     "shipName": "Mitek_1",
     "callsign": "MITEK-1",
-    "engine": "vllm_artymetic",
+    "engine": "Orbital_VLLM_Ultra_Cognition",
     "command": "Nikola Mitek (Supreme Command · Cała Infrastruktura)",
     "sshTarget": "root@mitek-1.binary-hyperspace.internal:2222",
-    "mcpEndpoint": "ssh+mcp://mitek_1/vllm_artymetic",
+    "mcpEndpoint": "ssh+mcp://mitek_1/orbital_vllm_ultra_cognition",
     "status": "CONNECTED_SSH_MCP_RAID1_MIRROR"
   },
   "binaryHyperspaceFleet": "Lucy_01 .. Lucy_10000 (CONNECTED_SSH_MCP)",
@@ -131,5 +138,5 @@
     "memTotalGb": 12,
     "diskTotalGb": 188.35
   },
-  "syncedAt": "2026-12-07T11:37:24.795Z"
+  "syncedAt": "2026-12-07T11:51:01.257Z"
 }
