@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Bell,
   Camera,
   Check,
   ChevronDown,
@@ -341,6 +342,8 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
   unlockBusy = false,
   onSendChat,
   onClearChat,
+  onPollLucyNotifications,
+  onUpdateLucyNotificationsConfig,
   onSwitchView,
   onScaleBurst,
   onToggleFailover,
@@ -359,15 +362,22 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
     null
   );
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [operatorAvatar, setOperatorAvatar] = useState<string>(MEDIA_ASSETS.avatar_operator);
+  const [operatorAvatar, setOperatorAvatar] = useState<string>(() => {
+    try {
+      return localStorage.getItem('operator_custom_avatar_v2') || MEDIA_ASSETS.avatar_operator;
+    } catch {
+      return MEDIA_ASSETS.avatar_operator;
+    }
+  });
   const [nikolaAvatar, setNikolaAvatar] = useState<string>(() => {
     try {
-      return localStorage.getItem('nikola_mitek_custom_avatar') || MEDIA_ASSETS.avatar_nikola;
+      return localStorage.getItem('nikola_mitek_custom_avatar_v2') || MEDIA_ASSETS.avatar_nikola;
     } catch {
       return MEDIA_ASSETS.avatar_nikola;
     }
   });
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
+  const [showHyperspaceNotifs, setShowHyperspaceNotifs] = useState(false);
   const [expandedWidgets, setExpandedWidgets] = useState<Record<string, boolean>>({});
   const [pendingUserText, setPendingUserText] = useState<string | null>(null);
 
@@ -549,6 +559,11 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         setOperatorAvatar(reader.result);
+        try {
+          localStorage.setItem('operator_custom_avatar_v2', reader.result);
+        } catch {
+          // ignore storage quota errors
+        }
         setShowAvatarPicker(false);
       }
     };
@@ -565,7 +580,7 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
       if (typeof reader.result === 'string') {
         setNikolaAvatar(reader.result);
         try {
-          localStorage.setItem('nikola_mitek_custom_avatar', reader.result);
+          localStorage.setItem('nikola_mitek_custom_avatar_v2', reader.result);
         } catch {
           // ignore storage quota errors
         }
@@ -877,11 +892,111 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
           )}
           <button
             type="button"
-            onClick={() => setShowAvatarPicker((v) => !v)}
+            data-testid="chat-hyperspace-notif-btn"
+            onClick={() => {
+              setShowHyperspaceNotifs((v) => !v);
+              setShowAvatarPicker(false);
+            }}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono border transition-colors cursor-pointer ${
+              (state.lucyNotifications?.unreadCount ?? 0) > 0
+                ? 'border-cyan-400 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25'
+                : 'border-slate-700 bg-[#131a27] text-slate-200 hover:border-cyan-500'
+            }`}
+          >
+            <Bell className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Hiperprzestrzeń</span>
+            <span className="tabular-nums font-semibold text-cyan-300">
+              ({state.lucyNotifications?.unreadCount ?? 0})
+            </span>
+          </button>
+
+          {showHyperspaceNotifs && (
+            <div
+              data-testid="chat-hyperspace-notif-drawer"
+              className="absolute right-0 top-11 z-30 w-96 max-w-[92vw] border border-cyan-500/50 bg-[#0b1019] p-3.5 space-y-3 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2 text-xs font-mono">
+                <span className="text-cyan-300 font-semibold">
+                  Powiadomienia hiperprzestrzenią ({state.lucyNotifications?.items?.length ?? 0})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowHyperspaceNotifs(false)}
+                  aria-label="Zamknij panel powiadomień hiperprzestrzeni"
+                  className="text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="chat-poll-hyperspace-notif-btn"
+                  onClick={() => void onPollLucyNotifications('next')}
+                  disabled={lucyPolling || !vpnActive}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-mono font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${lucyPolling ? 'animate-spin' : ''}`} />
+                  {lucyPolling ? 'Odbieranie...' : 'Odbierz z hiperprzestrzeni'}
+                </button>
+                <button
+                  type="button"
+                  data-testid="chat-ack-hyperspace-notif-btn"
+                  onClick={() => void onUpdateLucyNotificationsConfig({ ackAll: true })}
+                  disabled={(state.lucyNotifications?.unreadCount ?? 0) === 0}
+                  className="px-2.5 py-1.5 text-xs font-mono border border-slate-700 bg-[#131a27] text-slate-300 hover:border-cyan-500 disabled:opacity-40 cursor-pointer"
+                >
+                  Przeczytane
+                </button>
+              </div>
+
+              <label className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-300 cursor-pointer">
+                <span>Automatycznie wstawiaj do Czatu Nikoli</span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(state.lucyNotifications?.autoPostToChat)}
+                  onChange={(e) =>
+                    void onUpdateLucyNotificationsConfig({ autoPostToChat: e.target.checked })
+                  }
+                  className="accent-cyan-500 w-3.5 h-3.5"
+                />
+              </label>
+
+              <div className="max-h-60 overflow-y-auto divide-y divide-slate-800/80 border-t border-slate-800">
+                {(state.lucyNotifications?.items ?? []).length === 0 ? (
+                  <p className="py-3 text-xs font-mono text-slate-400">
+                    Brak powiadomień — kliknij „Odbierz z hiperprzestrzeni”, aby pobrać bieżący pakiet z Mitek_1 / Lucy_01.
+                  </p>
+                ) : (
+                  (state.lucyNotifications?.items ?? []).slice(0, 6).map((item) => (
+                    <div key={item.id} className="py-2.5 space-y-1 text-xs">
+                      <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                        <span className={item.acknowledged ? 'text-slate-400' : 'text-cyan-300 font-semibold'}>
+                          {item.acknowledged ? 'PRZECZYTANE' : 'NOWE'} · {item.subsystemLabel}
+                        </span>
+                        <span className="text-slate-500 tabular-nums">{formatShortTime(item.ts)}</span>
+                      </div>
+                      <div className="font-semibold text-slate-100 leading-snug">{item.title}</div>
+                      <p className="text-[11px] text-slate-400 line-clamp-2">{item.summary}</p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          <button
+            type="button"
+            data-testid="chat-avatar-picker-btn"
+            onClick={() => {
+              setShowAvatarPicker((v) => !v);
+              setShowHyperspaceNotifs(false);
+            }}
             className="inline-flex items-center gap-2 px-2.5 py-1.5 text-xs font-mono border border-slate-700 bg-[#131a27] text-slate-200 hover:border-cyan-500 cursor-pointer"
           >
-            <AvatarImg src={nikolaAvatar} alt="Awatar Nikola Mitek" initials="NM" sizeClass="w-5 h-5" />
-            Awatar Nikoli
+            <AvatarImg src={operatorAvatar} alt="Twój awatar (Operator)" initials="OP" sizeClass="w-5 h-5" />
+            Awatary
           </button>
 
           {showAvatarPicker && (

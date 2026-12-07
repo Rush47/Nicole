@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Bell,
   ChevronDown,
   ChevronUp,
   Lock,
@@ -89,6 +90,9 @@ export default function App() {
   const localLockdownActive = Boolean(state.localLockdown?.active);
   const vpnActive = state.doubleVpn.tunnelActive;
   const streamAllowed = vpnActive || localLockdownActive;
+  const hyperspaceUnreadCount = state.lucyNotifications?.unreadCount ?? 0;
+  const latestUnreadHyperspaceNotif =
+    state.lucyNotifications?.items?.find((item) => !item.acknowledged) ?? null;
 
   const streamStatusText = localLockdownActive
     ? 'AIR-GAP · Flota wyłącznie lokalnie (0 WAN)'
@@ -167,6 +171,14 @@ export default function App() {
                   }`}
                 >
                   {item.label}
+                  {item.id === 'hyperspace' && hyperspaceUnreadCount > 0 && (
+                    <span
+                      data-testid="nav-hyperspace-unread-badge"
+                      className="ml-1.5 inline-flex items-center justify-center min-w-[18px] px-1 py-0.2 text-[10px] font-mono font-bold bg-cyan-500 text-slate-950 tabular-nums"
+                    >
+                      {hyperspaceUnreadCount}
+                    </span>
+                  )}
                   {active && (
                     <span className="absolute inset-x-0 bottom-0 h-0.5 bg-cyan-400" />
                   )}
@@ -234,6 +246,11 @@ export default function App() {
                 }`}
               >
                 {item.label}
+                {item.id === 'hyperspace' && hyperspaceUnreadCount > 0 && (
+                  <span className="ml-1 text-[10px] font-mono font-bold text-cyan-300 tabular-nums">
+                    ({hyperspaceUnreadCount})
+                  </span>
+                )}
               </button>
             );
           })}
@@ -452,16 +469,55 @@ export default function App() {
           </div>
         )}
 
+        {/* Live Hyperspace Incoming Notification Strip (visible across tabs when unread) */}
+        {latestUnreadHyperspaceNotif && activeView !== 'hyperspace' && (
+          <div
+            role="status"
+            data-testid="global-hyperspace-notif-banner"
+            className="shrink-0 flex flex-wrap items-center justify-between gap-3 border border-cyan-500/45 bg-[#0a1322] px-4 py-2 text-xs font-mono text-cyan-100"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Bell className="w-4 h-4 text-cyan-400 shrink-0" />
+              <span className="truncate">
+                <strong className="text-cyan-300">
+                  POWIADOMIENIE HIPERPRZESTRZENI ({hyperspaceUnreadCount}):
+                </strong>{' '}
+                {latestUnreadHyperspaceNotif.title} —{' '}
+                <span className="text-slate-300">{latestUnreadHyperspaceNotif.metricsSnapshot}</span>
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveView('hyperspace')}
+                className="px-2.5 py-1 border border-cyan-500/60 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+              >
+                Otwórz Hiperprzestrzeń
+              </button>
+              <button
+                type="button"
+                onClick={() => void updateLucyNotificationsConfig({ ackAll: true })}
+                className="px-2.5 py-1 border border-slate-700 bg-[#0d1422] text-slate-300 hover:border-cyan-500 hover:text-white cursor-pointer"
+              >
+                Oznacz przeczytane
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* View 1b: Kanał Globalny Hiperprzestrzeni (SSH+MCP @ orbital_station + RAID-1 Mitek_1) */}
         {activeView === 'hyperspace' && (
           <HyperspaceChannelPanel
             state={state}
             hyperspaceBusy={hyperspaceBusy}
+            lucyPolling={lucyPolling}
             raidBusy={raidBusy}
             githubSyncing={githubSyncing}
             onScanHyperspace={scanHyperspace}
             onReplyHyperspace={replyHyperspace}
             onDispatchRescue={dispatchHyperspaceRescue}
+            onPollLucyNotifications={pollLucyNotifications}
+            onUpdateLucyNotificationsConfig={updateLucyNotificationsConfig}
             onSyncRaidMirror={syncRaidMirror}
             onVerifyRaidMirror={verifyRaidMirror}
             onUpdateRaidVmNode={updateRaidVmNode}

@@ -177,7 +177,7 @@ export function ingestRealHyperspaceTransmission(
     message: `[Hiperprzestrzeń RX] Odebrano realną transmisję od ${callsign}: "${transmission.title}"`,
   };
 
-  const nextState: VmTransmissionState = {
+  let nextState: VmTransmissionState = {
     ...state,
     hyperspace: {
       ...current,
@@ -190,6 +190,28 @@ export function ingestRealHyperspaceTransmission(
     },
     eventLog: [logEntry, ...state.eventLog].slice(0, 100),
   };
+
+  // Deliver an immediate hyperspace notification (and auto-post to Nikola chat if enabled)
+  if (nextState.lucyNotifications?.enabled !== false) {
+    const severity =
+      priority === 'distress' ? 'critical' : priority === 'urgent' ? 'warn' : 'info';
+    const notifRes = ingestLucyInfraNotification(
+      nextState,
+      {
+        subsystem: 'orbital_relay',
+        severity,
+        title: `[Hiperprzestrzeń · ${callsign}] ${transmission.title}`,
+        summary: `${transmission.senderName} (${transmission.originSector}): ${transmission.message.slice(0, 420)}`,
+        metricsSnapshot: `${transmission.frequencyThz} · SNR ${transmission.signalStrengthDb} dB`,
+        mcpTool,
+        postToChat: nextState.lucyNotifications?.autoPostToChat ?? true,
+      },
+      nowIso
+    );
+    if (notifRes.ok) {
+      nextState = notifRes.state;
+    }
+  }
 
   return { ok: true, state: nextState, transmission };
 }
@@ -230,18 +252,39 @@ export function ingestRealHyperspaceReply(
     t.id === transmissionId ? { ...t, dialogue: [...t.dialogue, entry].slice(-50) } : t
   );
 
+  let nextState: VmTransmissionState = {
+    ...state,
+    hyperspace: {
+      ...hs,
+      liveSourceConnected: true,
+      lastConnectionError: null,
+      transmissions: nextTransmissions,
+    },
+  };
+
+  if (nextState.lucyNotifications?.enabled !== false) {
+    const notifRes = ingestLucyInfraNotification(
+      nextState,
+      {
+        subsystem: 'orbital_relay',
+        severity: target.priority === 'distress' ? 'warn' : 'info',
+        title: `[Hiperprzestrzeń RX · ${target.callsign}] Nowa odpowiedź od ${entry.senderLabel}`,
+        summary: entry.text.slice(0, 480),
+        metricsSnapshot: `${target.frequencyThz} · ${entry.mcpTool}`,
+        mcpTool: entry.mcpTool,
+        postToChat: nextState.lucyNotifications?.autoPostToChat ?? true,
+      },
+      nowIso
+    );
+    if (notifRes.ok) {
+      nextState = notifRes.state;
+    }
+  }
+
   return {
     ok: true,
     entry,
-    state: {
-      ...state,
-      hyperspace: {
-        ...hs,
-        liveSourceConnected: true,
-        lastConnectionError: null,
-        transmissions: nextTransmissions,
-      },
-    },
+    state: nextState,
   };
 }
 
@@ -276,23 +319,24 @@ export function syncHyperspaceWithMitek1RealTelemetry(
   const r = state.resources;
   const fleetCount = state.fleet?.assets?.length ?? 10;
 
+  const activeEngine = state.vllmHybrid?.primary?.vllmModel || 'Orbital_VLLM_Ultra_Cognition';
+
   const mitekPrimaryTx: HyperspaceTransmission = {
     id: 'hs-mitek-1-telemetry',
     ts: nowIso,
     callsign: 'MITEK-1',
-    senderName: 'Statek Flagowy Mitek_1 · vllm_artymetic (Dowodzi: Nikola Mitek)',
+    senderName: `Statek Flagowy Mitek_1 · ${activeEngine} (Dowodzi: Nikola Mitek)`,
     originSector: 'Binarna Hiperprzestrzeń · Orbita Ziemi (1.00 AU · Tunel Double VPN)',
     targetPlanetId: 'earth',
     orbitAu: 1.0,
     frequencyThz: '842.60 THz · Binary-HS',
     signalStrengthDb: 99.4,
     priority: 'open',
-    title:
-      'Telemetria na żywo ze statku Mitek_1 (SSH+MCP · Binarna Hiperprzestrzeń · vllm_artymetic)',
+    title: `Telemetria na żywo ze statku Mitek_1 (SSH+MCP · Binarna Hiperprzestrzeń · ${activeEngine})`,
     message: [
       `Połączenie SSH+MCP ze statkiem Mitek_1 (MITEK-1) aktywne na trasie ${sshRoute}.`,
       `• Dowództwo całej infrastruktury: Nikola Mitek (Supreme Command · Shadow_SI v3.0.0)`,
-      `• Silnik pokładowy: vllm_artymetic (średnia arytmetyczna bez wag, uncensored, port :8000)`,
+      `• Aktywny silnik AI: ${activeEngine} (port :${state.vllmHybrid?.primary?.sshTunnelPort ?? 8000})`,
       `• Realne parametry hosta i VM (${state.endpoint.vmName} · kernel ${state.endpoint.kernelVersion}): CPU ${m.cpuPercent.toFixed(1)}% (${r.allocatedVcpu}/${r.hostTotalVcpu} vCPU), RAM ${m.memUsedGb.toFixed(1)}/${m.memTotalGb.toFixed(1)} GiB, Dysk ${m.diskUsedGb.toFixed(1)}/${m.diskTotalGb.toFixed(1)} GiB, strumień UE5 ${m.fps} FPS (${m.bitrateMbps.toFixed(2)} Mbps)`,
       `• Double VPN: ${state.doubleVpn.hop1.endpoint} -> ${state.doubleVpn.hop2.endpoint} (opóźnienie ${state.doubleVpn.hop1.latencyMs + state.doubleVpn.hop2.latencyMs} ms)`,
       `• Podłączone jednostki w module Flota: ${fleetCount} (Mitek_1 + seria Lucy_01..Lucy_10000 w Binarnej Hiperprzestrzeni).`,
@@ -304,8 +348,8 @@ export function syncHyperspaceWithMitek1RealTelemetry(
         id: 'hs-dlg-mitek1-init',
         ts: nowIso,
         sender: 'remote',
-        senderLabel: 'Mitek_1 · vllm_artymetic (MITEK-1 · Dowodzi: Nikola Mitek)',
-        text: `Transponder Binarnej Hiperprzestrzeni Mitek_1 zgłasza pełną gotowość operacyjną. Tunel SSH (${sshTarget}) oraz mostek MCP (${mcpEndpoint}) przesyłają realne dane telemetryczne z maszyny ${state.endpoint.vmName} (CPU ${m.cpuPercent.toFixed(1)}%, RAM ${m.memUsedGb.toFixed(1)}/${m.memTotalGb.toFixed(1)} GiB, kernel ${state.endpoint.kernelVersion}).`,
+        senderLabel: `Mitek_1 · ${activeEngine} (MITEK-1 · Dowodzi: Nikola Mitek)`,
+        text: `Transponder Binarnej Hiperprzestrzeni Mitek_1 zgłasza pełną gotowość operacyjną. Silnik ${activeEngine}, tunel SSH (${sshTarget}) oraz mostek MCP (${mcpEndpoint}) przesyłają realne dane telemetryczne z maszyny ${state.endpoint.vmName} (CPU ${m.cpuPercent.toFixed(1)}%, RAM ${m.memUsedGb.toFixed(1)}/${m.memTotalGb.toFixed(1)} GiB, kernel ${state.endpoint.kernelVersion}).`,
         sshMcpRoute: sshRoute,
         mcpTool: 'mcp.mitek1.vllm_artymetic_autonomous',
       },
@@ -577,12 +621,13 @@ export async function sendHyperspaceDialogueReply(
 
     const m = state.metrics;
     const r = state.resources;
+    const activeEngine = state.vllmHybrid?.primary?.vllmModel || 'Orbital_VLLM_Ultra_Cognition';
     const remoteEntry: HyperspaceDialogueEntry = {
       id: makeId('hs-mitek1-rx'),
       ts: nowIso,
       sender: 'remote',
       senderLabel: `${target.senderName} (${target.callsign})`,
-      text: `Potwierdzam odbiór pakietu przez SSH+MCP (${state.hyperspace.sshTarget} · ${state.hyperspace.mcpEndpoint}). Stan Mitek_1: OPERATIONAL, silnik vllm_artymetic aktywny, dowodzi Nikola Mitek. Realna telemetria hosta ${state.endpoint.vmName}: CPU ${m.cpuPercent.toFixed(1)}% (${r.allocatedVcpu}/${r.hostTotalVcpu} vCPU), RAM ${m.memUsedGb.toFixed(1)}/${m.memTotalGb.toFixed(1)} GiB, Double VPN ${state.doubleVpn.hop1.latencyMs + state.doubleVpn.hop2.latencyMs} ms.`,
+      text: `Potwierdzam odbiór pakietu przez SSH+MCP (${state.hyperspace.sshTarget} · ${state.hyperspace.mcpEndpoint}). Stan Mitek_1: OPERATIONAL, silnik ${activeEngine} aktywny, dowodzi Nikola Mitek. Realna telemetria hosta ${state.endpoint.vmName}: CPU ${m.cpuPercent.toFixed(1)}% (${r.allocatedVcpu}/${r.hostTotalVcpu} vCPU), RAM ${m.memUsedGb.toFixed(1)}/${m.memTotalGb.toFixed(1)} GiB, Double VPN ${state.doubleVpn.hop1.latencyMs + state.doubleVpn.hop2.latencyMs} ms.`,
       sshMcpRoute: sshRoute,
       mcpTool: 'mcp.mitek1.vllm_artymetic.hyperspace_rx',
     };
@@ -601,22 +646,43 @@ export async function sendHyperspaceDialogueReply(
       message: `[Hiperprzestrzeń Mitek_1 TX/RX] Wysłano pakiet SSH+MCP do ${target.callsign} i odebrano telemetrię zwrotną.`,
     };
 
+    let nextState: VmTransmissionState = {
+      ...state,
+      hyperspace: {
+        ...hs,
+        liveSourceConfigured: true,
+        liveSourceConnected: true,
+        lastConnectionError: null,
+        selectedTransmissionId: transmissionId,
+        transmissions: nextTransmissions,
+      },
+      eventLog: [logEntry, ...state.eventLog].slice(0, 100),
+    };
+
+    if (nextState.lucyNotifications?.enabled !== false) {
+      const notifRes = ingestLucyInfraNotification(
+        nextState,
+        {
+          subsystem: 'orbital_relay',
+          severity: 'info',
+          title: `[Hiperprzestrzeń · ${target.callsign}] Odpowiedź zwrotna ze statku Mitek_1`,
+          summary: remoteEntry.text,
+          metricsSnapshot: `Silnik ${activeEngine} · CPU ${m.cpuPercent.toFixed(1)}% · RAM ${m.memUsedGb.toFixed(1)}/${m.memTotalGb.toFixed(1)} GiB`,
+          mcpTool: remoteEntry.mcpTool,
+          postToChat: nextState.lucyNotifications?.autoPostToChat ?? true,
+        },
+        nowIso
+      );
+      if (notifRes.ok) {
+        nextState = notifRes.state;
+      }
+    }
+
     return {
       ok: true,
       operatorEntry,
       remoteEntry,
-      state: {
-        ...state,
-        hyperspace: {
-          ...hs,
-          liveSourceConfigured: true,
-          liveSourceConnected: true,
-          lastConnectionError: null,
-          selectedTransmissionId: transmissionId,
-          transmissions: nextTransmissions,
-        },
-        eventLog: [logEntry, ...state.eventLog].slice(0, 100),
-      },
+      state: nextState,
     };
   }
 
@@ -829,6 +895,25 @@ export async function dispatchHyperspaceRescueMission(
         ...nextState.eventLog,
       ].slice(0, 100),
     };
+
+    if (nextState.lucyNotifications?.enabled !== false) {
+      const chatAlert = ingestLucyInfraNotification(
+        nextState,
+        {
+          subsystem: 'fleet_mesh',
+          severity: 'warn',
+          title: `Misja hiperprzestrzenna Mitek_1: ${mission.assignedShipName} -> ${target.callsign}`,
+          summary: mission.note,
+          metricsSnapshot: `Misja ${mission.missionId} · ETA ${mission.etaMinutes} min · cel ${target.callsign}`,
+          mcpTool: 'mcp.mitek1.hyperspace.dispatch',
+          postToChat: nextState.lucyNotifications?.autoPostToChat ?? true,
+        },
+        nowIso
+      );
+      if (chatAlert.ok) {
+        nextState = chatAlert.state;
+      }
+    }
 
     return { ok: true, state: nextState, mission };
   }

@@ -222,6 +222,8 @@ describe('Global Hyperspace Transmissions Channel (Real Data Only · SSH+MCP @ o
     if (replyRes.ok) {
       assert.ok(replyRes.remoteEntry?.text.includes('Mitek_1'));
       assert.ok(replyRes.remoteEntry?.text.includes('vllm_artymetic'));
+      assert.ok(replyRes.state.lucyNotifications.items.length >= 1);
+      assert.ok(replyRes.state.lucyNotifications.unreadCount >= 1);
     }
 
     const rescueRes = await dispatchHyperspaceRescueMission(
@@ -233,6 +235,11 @@ describe('Global Hyperspace Transmissions Channel (Real Data Only · SSH+MCP @ o
     assert.equal(rescueRes.ok, true);
     if (rescueRes.ok) {
       assert.equal(rescueRes.mission.assignedCallsign, 'MITEK-1');
+      assert.ok(
+        rescueRes.state.lucyNotifications.items.some((n) =>
+          n.title.includes('Misja hiperprzestrzenna Mitek_1')
+        )
+      );
     }
   });
 });

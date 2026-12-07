@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bell,
+  CheckCheck,
   Compass,
   Cpu,
   Eye,
@@ -32,6 +34,7 @@ import type {
 interface HyperspaceChannelPanelProps {
   state: VmTransmissionState;
   hyperspaceBusy: boolean;
+  lucyPolling?: boolean;
   raidBusy?: boolean;
   githubSyncing?: boolean;
   onScanHyperspace: () => Promise<{ ok: boolean; error?: string }>;
@@ -43,6 +46,13 @@ interface HyperspaceChannelPanelProps {
     transmissionId: string,
     shipId?: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  onPollLucyNotifications?: (scope?: 'next' | 'all') => Promise<{ ok: boolean; error?: string }>;
+  onUpdateLucyNotificationsConfig?: (patch: {
+    enabled?: boolean;
+    autoPostToChat?: boolean;
+    ackAll?: boolean;
+    ackId?: string;
+  }) => Promise<void>;
   onSyncRaidMirror?: (reason?: string) => Promise<{ ok: boolean; error?: string }>;
   onVerifyRaidMirror?: () => Promise<{ ok: boolean; parityMatch?: boolean; error?: string }>;
   onUpdateRaidVmNode?: (payload: {
@@ -107,11 +117,14 @@ function formatTime(iso: string | null | undefined): string {
 export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
   state,
   hyperspaceBusy,
+  lucyPolling = false,
   raidBusy = false,
   githubSyncing = false,
   onScanHyperspace,
   onReplyHyperspace,
   onDispatchRescue,
+  onPollLucyNotifications,
+  onUpdateLucyNotificationsConfig,
   onSyncRaidMirror,
   onVerifyRaidMirror,
   onUpdateRaidVmNode,
@@ -121,6 +134,7 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
   onDisableAirGap,
 }) => {
   const channel = state.hyperspace;
+  const hyperspaceNotifs = state.lucyNotifications;
   const airGapActive = Boolean(state.localLockdown?.active);
   const externalBlocked = airGapActive || !state.doubleVpn.tunnelActive;
 
@@ -576,6 +590,115 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
           <span>{localError}</span>
         </div>
       )}
+
+      {/* Live Hyperspace Notifications Inbox (Mitek_1 <-> Lucy_01 SSH+MCP) */}
+      <div
+        data-testid="hyperspace-notifications-panel"
+        className="border border-cyan-500/35 bg-[#0a101c] p-4 space-y-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 text-xs font-mono">
+            <Bell className="w-4 h-4 text-cyan-400 shrink-0" />
+            <span className="text-slate-100 font-semibold uppercase tracking-wider">
+              Powiadomienia hiperprzestrzenią (Mitek_1 ↔ Lucy_01)
+            </span>
+            <span className="text-emerald-300">
+              ● {hyperspaceNotifs?.liveSourceConnected ? 'POŁĄCZONO' : 'GOTOWY'}
+            </span>
+            <span className="text-slate-500">·</span>
+            <span className="text-cyan-300 tabular-nums">
+              Nieprzeczytane: <strong>{hyperspaceNotifs?.unreadCount ?? 0}</strong> / łącznie:{' '}
+              {hyperspaceNotifs?.items?.length ?? 0}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {onUpdateLucyNotificationsConfig && (
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-300 mr-1 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(hyperspaceNotifs?.autoPostToChat)}
+                  onChange={(e) =>
+                    void onUpdateLucyNotificationsConfig({ autoPostToChat: e.target.checked })
+                  }
+                  className="accent-cyan-500 w-3.5 h-3.5"
+                />
+                Auto-wpis w Czacie Nikoli
+              </label>
+            )}
+            {onPollLucyNotifications && (
+              <button
+                type="button"
+                data-testid="hs-poll-notif-btn"
+                onClick={() => void onPollLucyNotifications('all')}
+                disabled={lucyPolling || externalBlocked}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${lucyPolling ? 'animate-spin' : ''}`} />
+                {lucyPolling ? 'Odbieranie...' : 'Odbierz powiadomienie hiperprzestrzenią'}
+              </button>
+            )}
+            {onUpdateLucyNotificationsConfig && (hyperspaceNotifs?.unreadCount ?? 0) > 0 && (
+              <button
+                type="button"
+                data-testid="hs-ack-notif-btn"
+                onClick={() => void onUpdateLucyNotificationsConfig({ ackAll: true })}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono border border-slate-700 bg-[#121a2a] text-slate-200 hover:border-cyan-500 cursor-pointer"
+              >
+                <CheckCheck className="w-3.5 h-3.5 text-emerald-400" />
+                Oznacz przeczytane
+              </button>
+            )}
+          </div>
+        </div>
+
+        {(hyperspaceNotifs?.items?.length ?? 0) === 0 ? (
+          <p className="text-xs font-mono text-slate-400">
+            Brak zapisanych powiadomień hiperprzestrzennych. Kliknij „Odbierz powiadomienie hiperprzestrzenią”, aby pobrać natychmiastowy raport ze statku Mitek_1 i flagowca Lucy_01.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+            {(hyperspaceNotifs?.items ?? []).slice(0, 6).map((item) => (
+              <div
+                key={item.id}
+                data-testid="hs-notif-card"
+                className={`border border-l-2 p-3 space-y-1.5 text-xs ${
+                  item.severity === 'critical'
+                    ? 'border-rose-500/40 border-l-rose-500 bg-rose-950/15'
+                    : item.severity === 'warn'
+                      ? 'border-amber-500/40 border-l-amber-400 bg-amber-950/15'
+                      : 'border-slate-800 border-l-cyan-400 bg-[#070b13]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                  <span className={item.acknowledged ? 'text-slate-400' : 'text-cyan-300 font-semibold'}>
+                    {item.acknowledged ? 'PRZECZYTANE' : 'NOWE'} · {item.subsystemLabel}
+                  </span>
+                  <span className="text-slate-500 tabular-nums">{formatTime(item.ts)}</span>
+                </div>
+                <div className="font-semibold text-slate-100 leading-snug">{item.title}</div>
+                <p className="text-[11px] text-slate-300 line-clamp-2 leading-relaxed">
+                  {item.summary}
+                </p>
+                <div className="pt-1 flex items-center justify-between gap-2 text-[10px] font-mono text-slate-400 border-t border-slate-800/70">
+                  <span className="truncate text-cyan-300/90">{item.metricsSnapshot}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onAskNikola(
+                        `Nikola, sprawdź to powiadomienie hiperprzestrzenne (${item.subsystemLabel}): "${item.title}".`
+                      )
+                    }
+                    className="text-cyan-300 hover:text-cyan-200 shrink-0 cursor-pointer"
+                  >
+                    Zapytaj Nikolę
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Main 2-Column Command Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">

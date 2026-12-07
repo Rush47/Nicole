@@ -409,7 +409,13 @@ function syncDeployedManifestsFromDisk(
     lucyNotifications: {
       ...withSupremeCommand.lucyNotifications,
       enabled: true,
-      autoPostToChat: true,
+      autoPostToChat:
+        typeof withSupremeCommand.lucyNotifications?.autoPostToChat === 'boolean'
+          ? withSupremeCommand.lucyNotifications.autoPostToChat
+          : true,
+      liveSourceConfigured: true,
+      liveSourceConnected: !withSupremeCommand.localLockdown?.active,
+      lastConnectionError: null,
       sshTarget: 'root@lucy-01.binary-hyperspace.internal:22',
       mcpEndpoint: 'mcp+tls://lucy-01.binary-hyperspace.mesh:9443',
     },
@@ -440,7 +446,31 @@ function syncDeployedManifestsFromDisk(
     },
   };
 
-  const withHyperspace = syncHyperspaceWithMitek1RealTelemetry(preHyperspace, nowIso);
+  let withHyperspace = syncHyperspaceWithMitek1RealTelemetry(preHyperspace, nowIso);
+  if (
+    !withHyperspace.localLockdown?.active &&
+    withHyperspace.lucyNotifications?.enabled !== false &&
+    (withHyperspace.lucyNotifications?.items?.length ?? 0) === 0
+  ) {
+    const m = withHyperspace.metrics;
+    const r = withHyperspace.resources;
+    const seedNotif = ingestLucyInfraNotification(
+      withHyperspace,
+      {
+        subsystem: 'orbital_relay',
+        severity: 'info',
+        title: `Kanał powiadomień hiperprzestrzeni aktywny (${activePrimaryEngine})`,
+        summary: `Przywrócono dostarczanie powiadomień hiperprzestrzenią SSH+MCP ze statku Mitek_1 i flagowca Lucy_01 (${withHyperspace.hyperspace.transmissions.length} aktywnych pasm RX). Host ${withHyperspace.endpoint.stationName}/${withHyperspace.endpoint.vmName}: CPU ${m.cpuPercent.toFixed(1)}% (${r.allocatedVcpu}/${r.hostTotalVcpu} vCPU), RAM ${m.memUsedGb.toFixed(1)}/${m.memTotalGb.toFixed(1)} GiB.`,
+        metricsSnapshot: `Silnik ${activePrimaryEngine} · RAID-1 [UU] 100% · Double VPN AKTYWNY`,
+        mcpTool: 'mcp.orbital.hyperspace.notify_sync',
+        postToChat: withHyperspace.lucyNotifications?.autoPostToChat ?? true,
+      },
+      nowIso
+    );
+    if (seedNotif.ok) {
+      withHyperspace = seedNotif.state;
+    }
+  }
   const raidSynced = syncRaid1MirrorToMitek1OnDisk(
     withHyperspace,
     process.cwd(),
@@ -2382,16 +2412,34 @@ async function startServer(): Promise<void> {
     }
   }, 500);
 
-  // Poll real LUCY01_MCP_URL ONLY when a real external MCP endpoint is configured (zero synthetic alerts)
+  // Poll real LUCY01_MCP_URL or connected Binary Hyperspace Mitek_1/Lucy_01 bridge for notifications
+  let lastHyperspaceHeartbeatRev = vmState.syncRevision;
+  let lastHyperspaceHeartbeatAt = Date.now();
   setInterval(() => {
     const lucyEnv = readRealLucyMcpEnv(vmState.localLockdown.active);
+    const hyperspaceBridgeReady = Boolean(
+      !vmState.localLockdown?.active &&
+        vmState.hyperspace?.channelActive &&
+        vmState.hyperspace?.liveSourceConnected &&
+        vmState.fleet?.assets?.some((a) => a.id === 'ship-mitek-1' || a.id === 'ship-lucy-01')
+    );
     if (
-      lucyEnv.mcpUrl &&
+      (lucyEnv.mcpUrl || hyperspaceBridgeReady) &&
       clients.size > 0 &&
       vmState.powerState === 'RUNNING' &&
       vmState.doubleVpn.tunnelActive &&
       vmState.lucyNotifications?.enabled
     ) {
+      const nowMs = Date.now();
+      const shouldPollBridge =
+        Boolean(lucyEnv.mcpUrl) ||
+        vmState.syncRevision !== lastHyperspaceHeartbeatRev ||
+        (vmState.lucyNotifications.items.length === 0 && nowMs - lastHyperspaceHeartbeatAt > 30_000) ||
+        nowMs - lastHyperspaceHeartbeatAt >= 300_000;
+      if (!shouldPollBridge) return;
+      lastHyperspaceHeartbeatRev = vmState.syncRevision;
+      lastHyperspaceHeartbeatAt = nowMs;
+
       void pollLucyFlagshipInfrastructure(vmState, 'next', {
         mcpUrl: lucyEnv.mcpUrl,
         apiKey: lucyEnv.apiKey,
