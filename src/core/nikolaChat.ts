@@ -2243,9 +2243,14 @@ export async function processNikolaChatMessage(
     }
 
     if (chatLower.includes('procedur') || chatLower.includes('awaryjn') || chatLower.includes('drugie ai') || chatLower.includes('aegis')) {
-      const aegis = runEmergencyAiContinuityAction(workingState, 'prepare', nowIso);
-      workingState = aegis.state;
-      extraWidgets.push(aegis.widget);
+      const existingAegis = workingState.emergencyAiContinuity;
+      if (existingAegis && (existingAegis.status === 'DRILL_VERIFIED' || existingAegis.status === 'ACTIVE_FAILOVER')) {
+        extraWidgets.push(buildEmergencyAiChecklistWidget(existingAegis));
+      } else {
+        const aegis = runEmergencyAiContinuityAction(workingState, 'prepare', nowIso);
+        workingState = aegis.state;
+        extraWidgets.push(aegis.widget);
+      }
     }
 
     if (chatLower.includes('zaszyfruj') || chatLower.includes('szyfrowan')) {

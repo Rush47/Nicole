@@ -496,8 +496,8 @@ export default function App() {
           </div>
         )}
 
-        {/* Live Hyperspace Incoming Notification Strip (visible across tabs when unread) */}
-        {latestUnreadHyperspaceNotif && activeView !== 'hyperspace' && (
+        {/* Live Hyperspace Incoming Notification Strip (visible on non-chat/non-hyperspace tabs when unread) */}
+        {latestUnreadHyperspaceNotif && activeView !== 'hyperspace' && activeView !== 'chat' && (
           <div
             role="status"
             data-testid="global-hyperspace-notif-banner"

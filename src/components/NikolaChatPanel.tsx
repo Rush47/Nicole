@@ -790,8 +790,8 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
         </div>
       )}
 
-      {/* Chat Header: Nikola Mitek Direct Chat (No SSH/MCP Hybrids) */}
-      <div className="border-b border-slate-800 bg-[#0b1019] px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+      {/* Chat Header: Nikola Mitek & AEGIS-2 */}
+      <div className="border-b border-slate-800 bg-[#0b1019] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-3.5 min-w-0">
           <button
             type="button"
@@ -1428,9 +1428,9 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
       </div>
 
       {/* Composer Footer */}
-      <div className="border-t border-slate-800 bg-[#0b1019] p-4 space-y-3">
+      <div className="border-t border-slate-800 bg-[#0b1019] px-4 py-2.5 space-y-2">
         {!vpnActive && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border border-rose-500/50 bg-rose-950/30 px-3.5 py-2.5 text-xs font-mono text-rose-200">
+          <div className="flex flex-wrap items-center justify-between gap-3 border border-rose-500/50 bg-rose-950/30 px-3.5 py-2 text-xs font-mono text-rose-200">
             <span className="flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
               Czat zablokowany przez Kill Switch — wymagane połączenie Double VPN.
@@ -1445,16 +1445,16 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
           </div>
         )}
 
-        {/* Quick Root & Interactive Prompts + Interactive Component Library Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {QUICK_PROMPTS.map((q) => (
+        {/* Compact Single-Row Quick Prompts + Interactive Component Library Bar */}
+        <div className="flex items-center justify-between gap-2 overflow-x-auto pb-0.5">
+          <div className="flex items-center gap-1 shrink-0">
+            {QUICK_PROMPTS.slice(0, 4).map((q) => (
               <button
                 key={q.label}
                 type="button"
                 onClick={() => handleSend(q.text, Boolean(q.root))}
                 disabled={chatSending || !vpnActive}
-                className="px-2.5 py-1 text-[11px] font-mono border border-slate-800 bg-[#07090e] text-slate-300 hover:border-cyan-500/60 hover:text-cyan-300 disabled:opacity-40 transition-colors cursor-pointer"
+                className="px-2 py-0.5 text-[11px] font-mono border border-slate-800 bg-[#07090e] text-slate-300 hover:border-cyan-500/60 hover:text-cyan-300 disabled:opacity-40 transition-colors cursor-pointer whitespace-nowrap"
               >
                 {q.label}
               </button>
@@ -1464,10 +1464,10 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
           {onSummonChatWidget && (
             <div
               data-testid="chat-interactive-library-bar"
-              className="flex flex-wrap items-center gap-1.5"
+              className="flex items-center gap-1 shrink-0"
             >
               <span className="text-[10px] font-mono uppercase tracking-wider text-slate-500 mr-0.5">
-                Elementy UI:
+                UI:
               </span>
               {INTERACTIVE_LIBRARY_SUMMON_ITEMS.map((item) => {
                 const Icon = item.icon;
@@ -1478,7 +1478,7 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
                     data-testid={`summon-widget-${item.kind}`}
                     disabled={infraActionBusy || chatSending}
                     onClick={() => void onSummonChatWidget(item.kind)}
-                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-mono border border-cyan-500/35 bg-[#09101c] text-cyan-200 hover:border-cyan-400 hover:bg-cyan-500/15 disabled:opacity-40 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-mono border border-cyan-500/35 bg-[#09101c] text-cyan-200 hover:border-cyan-400 hover:bg-cyan-500/15 disabled:opacity-40 cursor-pointer whitespace-nowrap"
                   >
                     <Icon className="w-3 h-3 text-cyan-400" />
                     {item.label}
@@ -1617,8 +1617,8 @@ export const NikolaChatPanel: React.FC<NikolaChatPanelProps> = ({
               />
             </div>
 
-            <span className="text-[11px] font-mono text-slate-500">
-              Enter wysyła · Shift+Enter nowa linia · ↑ ostatnia wiadomość · Ctrl+V obraz
+            <span className="hidden xl:inline text-[11px] font-mono text-slate-500">
+              Enter wysyła · Shift+Enter nowa linia · Ctrl+V obraz
             </span>
           </div>
 
