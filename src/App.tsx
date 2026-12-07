@@ -26,7 +26,7 @@ const NAV_ITEMS: Array<{ id: ActiveView; label: string }> = [
   { id: 'chat', label: 'Czat Nikola' },
   { id: 'hyperspace', label: 'Hiperprzestrzeń' },
   { id: 'fleet', label: 'Flota' },
-  { id: 'live', label: 'Transmisja UE5' },
+  { id: 'live', label: 'Transmisja UE 5.6' },
   { id: 'console', label: 'Konsola i Zasoby' },
   { id: 'connection', label: 'Połączenie' },
 ];
@@ -51,6 +51,8 @@ export default function App() {
     hyperspaceBusy,
     unlockBusy,
     proactiveBusy,
+    githubSyncing,
+    raidBusy,
     syncNotice,
     errorMessage,
     clearError,
@@ -75,6 +77,11 @@ export default function App() {
     triggerSync,
     unlockSystem,
     triggerProactiveNikola,
+    syncGithub,
+    updateGithubConfig,
+    syncRaidMirror,
+    verifyRaidMirror,
+    updateRaidVmNode,
     saveSnapshot,
     deleteSnapshot,
   } = useLiveTransmission();
@@ -250,12 +257,12 @@ export default function App() {
           <div className="space-y-1">
             <h1 className="font-display text-2xl font-semibold text-slate-100">
               {activeView === 'fleet'
-                ? 'Flota · Mapa Układu Słonecznego (Unreal Engine 5.5)'
+                ? 'Flota · Mapa Taktyczna Układu Słonecznego (Unreal Engine 5.6 Enterprise Apex)'
                 : activeView === 'hyperspace'
-                  ? 'Kanał Globalny Hiperprzestrzeni · SSH+MCP'
+                  ? 'Kanał Globalny Hiperprzestrzeni · SSH+MCP · Macierz RAID-1 (Mitek_1)'
                   : activeView === 'chat'
                     ? `Czat Nikola Mitek · ${state.endpoint.vmName} (${state.endpoint.stationName})`
-                    : `${state.endpoint.vmName} · ${state.endpoint.stationName}`}
+                    : `${state.endpoint.vmName} · ${state.endpoint.stationName} (Unreal Engine 5.6 Enterprise Apex)`}
             </h1>
             <p className="text-xs font-mono text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
               <span className="inline-flex items-center gap-1.5 text-slate-200">
@@ -288,6 +295,14 @@ export default function App() {
                 {state.vllmHybrid.telemetry.usedFallback
                   ? `Lucy_01 (${state.vllmHybrid.fallback.vllmModel})`
                   : `${state.endpoint.stationName} · Nikola Mitek (Shadow_SI)`}
+              </span>
+              <span>·</span>
+              <span className="text-emerald-400">
+                RAID-1 Mitek_1: [UU] {state.raidMirror?.syncPercent ?? 100}%
+              </span>
+              <span>·</span>
+              <span className="text-cyan-300">
+                GitHub: repo:{state.githubSync?.repoName ?? 'Nicole'} (Pull ⇄ Push)
               </span>
               <span>·</span>
               <span
@@ -436,14 +451,20 @@ export default function App() {
           </div>
         )}
 
-        {/* View 1b: Kanał Globalny Hiperprzestrzeni (SSH+MCP @ orbital_station) */}
+        {/* View 1b: Kanał Globalny Hiperprzestrzeni (SSH+MCP @ orbital_station + RAID-1 Mitek_1) */}
         {activeView === 'hyperspace' && (
           <HyperspaceChannelPanel
             state={state}
             hyperspaceBusy={hyperspaceBusy}
+            raidBusy={raidBusy}
+            githubSyncing={githubSyncing}
             onScanHyperspace={scanHyperspace}
             onReplyHyperspace={replyHyperspace}
             onDispatchRescue={dispatchHyperspaceRescue}
+            onSyncRaidMirror={syncRaidMirror}
+            onVerifyRaidMirror={verifyRaidMirror}
+            onUpdateRaidVmNode={updateRaidVmNode}
+            onSyncGithub={() => syncGithub('bidirectional')}
             onAskNikola={(prompt) => {
               setActiveView('chat');
               void sendChatMessage({ text: prompt });
@@ -455,7 +476,7 @@ export default function App() {
           />
         )}
 
-        {/* View 1: Moduł Flota — Mapa Układu Słonecznego UE5 (Mass Effect) + Sensory SSH+MCP */}
+        {/* View 1: Moduł Flota — Mapa Układu Słonecznego UE 5.6 (Mass Effect) + Sensory SSH+MCP */}
         {activeView === 'fleet' && (
           <FleetModulePanel
             state={state}
@@ -513,7 +534,7 @@ export default function App() {
           />
         )}
 
-        {/* View 3: Transmisja Unreal Engine 5.5 / VM 2D / noVNC */}
+        {/* View 3: Transmisja Unreal Engine 5.6 Enterprise Apex / VM 2D / noVNC */}
         {activeView === 'live' && (
           <LiveDisplayCanvas
             state={state}
@@ -578,7 +599,7 @@ export default function App() {
           </div>
         )}
 
-        {/* View 5: Połączenie (Double VPN + vLLM FP8) & Zrzuty i logi */}
+        {/* View 5: Połączenie (GitHub Nicole + RAID-1 Mitek_1 + Double VPN + vLLM FP8) & Zrzuty i logi */}
         {activeView === 'connection' && (
           <div className="space-y-4">
             <div className="inline-flex border border-slate-800 bg-[#0b1019] p-1 gap-1">
@@ -591,7 +612,7 @@ export default function App() {
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
-                Double VPN i Hybryda vLLM
+                GitHub Nicole · RAID-1 · Double VPN i vLLM
               </button>
               <button
                 type="button"
@@ -602,7 +623,7 @@ export default function App() {
                     : 'text-slate-300 hover:text-white'
                 }`}
               >
-                Zrzuty UE5 i Dziennik Zdarzeń ({state.snapshots.length})
+                Zrzuty UE 5.6 i Dziennik Zdarzeń ({state.snapshots.length})
               </button>
             </div>
 
@@ -611,10 +632,16 @@ export default function App() {
                 state={state}
                 clientId={clientId}
                 vncPassword={vncPassword}
+                githubSyncing={githubSyncing}
+                raidBusy={raidBusy}
                 onVncPasswordChange={setVncPassword}
                 onSaveEndpoint={updateEndpoint}
                 onSaveVllmHybrid={updateVllmHybrid}
                 onSaveDoubleVpn={updateDoubleVpn}
+                onSyncGithub={syncGithub}
+                onUpdateGithubConfig={updateGithubConfig}
+                onSyncRaidMirror={syncRaidMirror}
+                onVerifyRaidMirror={verifyRaidMirror}
               />
             ) : (
               <SnapshotsLogPanel

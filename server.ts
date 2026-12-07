@@ -27,12 +27,29 @@ import {
   type ShadowSiVesselRecord,
 } from './src/core/fleetSolarMap.ts';
 import {
+  applyGithubConfigPatch,
+  createInitialGithubSyncState,
+  createInitialRaidMirrorState,
+  spawnVmNexusNodeInState,
+  updateVmNexusNodeModeInState,
+  type GithubConfigPatch,
+} from './src/core/githubRaidMirror.ts';
+import {
+  ensureLocalGitRepository,
+  readServerGithubToken,
+  syncGithubNicoleBidirectional,
+  syncRaid1MirrorToMitek1OnDisk,
+  verifyRaid1MirrorIntegrityOnDisk,
+  writeVmNexusNodesMapOnDisk,
+} from './src/core/githubRaidMirrorServer.ts';
+import {
   createInitialHyperspaceState,
   dispatchHyperspaceRescueMission,
   ingestRealHyperspaceReply,
   ingestRealHyperspaceTransmission,
   sendHyperspaceDialogueReply,
   syncHyperspaceFromRealMcp,
+  syncHyperspaceWithMitek1RealTelemetry,
   type RealHyperspaceReplyInput,
   type RealHyperspaceTransmissionInput,
 } from './src/core/hyperspaceChannel.ts';
@@ -313,9 +330,48 @@ function syncDeployedManifestsFromDisk(
   const withMitek1 = syncMitek1ManifestToState(state, mitek1, nowIso);
   const withLucySeries = upgradeFleetToBinaryHyperspaceLucySeries(withMitek1, nowIso);
   const withSupremeCommand = applyNikolaSupremeCommand(withLucySeries, nowIso);
+  const ghEnv = readServerGithubToken(Boolean(withSupremeCommand.localLockdown?.active));
+  const localGit = ensureLocalGitRepository(
+    process.cwd(),
+    `[Nikola Mitek · RAID-1 + UE 5.6] Synchronizacja stanu systemu -> repo ${ghEnv.repoEnv}`
+  );
 
-  return {
+  const existingGh =
+    withSupremeCommand.githubSync ??
+    createInitialGithubSyncState(nowIso, ghEnv.configured, ghEnv.ownerEnv);
+
+  const preHyperspace: VmTransmissionState = {
     ...withSupremeCommand,
+    endpoint: {
+      ...withSupremeCommand.endpoint,
+      stationName:
+        withSupremeCommand.endpoint.stationName === 'ai_studio_project' ||
+        withSupremeCommand.endpoint.stationName === 'orbital_station' ||
+        !withSupremeCommand.endpoint.stationName
+          ? 'Mitek_1'
+          : withSupremeCommand.endpoint.stationName,
+      engineName:
+        'Unreal Engine 5.6 Enterprise Apex · Host: Statek kosmiczny Mitek_1 (vllm_artymetic · RAID-1 [UU] 100%)',
+      encryptionLabel:
+        'Double VPN + Host Mitek_1 (SSH+MCP) + RAID-1 [UU] 100% + Unreal Engine 5.6 Enterprise Apex',
+    },
+    vllmHybrid: {
+      ...withSupremeCommand.vllmHybrid,
+      primary: {
+        ...withSupremeCommand.vllmHybrid.primary,
+        label: 'Mitek_1 (Host główny Linux_Shadow_SI_VM · vllm_artymetic)',
+        sshTarget:
+          mitek1.network?.ssh_target?.trim() || 'root@mitek-1.binary-hyperspace.internal:2222',
+        mcpEndpoint:
+          mitek1.network?.mcp_endpoint?.trim() || 'ssh+mcp://mitek_1/vllm_artymetic',
+      },
+      telemetry: {
+        ...withSupremeCommand.vllmHybrid.telemetry,
+        activeNodeLabel: withSupremeCommand.vllmHybrid.telemetry.usedFallback
+          ? withSupremeCommand.vllmHybrid.fallback.label
+          : 'Mitek_1 (Host główny Linux_Shadow_SI_VM · vllm_artymetic)',
+      },
+    },
     chatMessages: repairLegacyCannedChatReplies(withSupremeCommand.chatMessages),
     lucyNotifications: {
       ...withSupremeCommand.lucyNotifications,
@@ -332,7 +388,33 @@ function syncDeployedManifestsFromDisk(
       mcpEndpoint:
         mitek1.network?.mcp_endpoint?.trim() || 'ssh+mcp://mitek_1/vllm_artymetic',
     },
+    githubSync: {
+      ...existingGh,
+      repoName: existingGh.repoName || ghEnv.repoEnv || 'Nicole',
+      branch: existingGh.branch || ghEnv.branchEnv || 'main',
+      tokenConfiguredInSecrets: ghEnv.configured,
+      localGitInitialized: true,
+      localGitDir: localGit.gitDir,
+      localHeadSha: localGit.headSha,
+      trackedFilesCount: localGit.trackedCount,
+      lastSyncStatus: ghEnv.configured
+        ? existingGh.lastSyncStatus === 'READY_WAITING_FOR_SECRET'
+          ? 'LOCAL_COMMIT_MIRRORED'
+          : existingGh.lastSyncStatus
+        : 'READY_WAITING_FOR_SECRET',
+      commits:
+        localGit.recentCommits.length > 0 ? localGit.recentCommits : existingGh.commits,
+    },
   };
+
+  const withHyperspace = syncHyperspaceWithMitek1RealTelemetry(preHyperspace, nowIso);
+  const raidSynced = syncRaid1MirrorToMitek1OnDisk(
+    withHyperspace,
+    process.cwd(),
+    'Automatyczna replikacja lustrzana RAID-1 (1:1) Linux_Shadow_SI_VM -> VM_Mitek_1_Mirror_RAID1 @ Mitek_1',
+    nowIso
+  );
+  return raidSynced.state;
 }
 
 function writeLocalVmManifest(realHost: ReturnType<typeof readRealHostTelemetry>, unlocked = true): void {
@@ -341,31 +423,136 @@ function writeLocalVmManifest(realHost: ReturnType<typeof readRealHostTelemetry>
     fs.mkdirSync(manifestDir, { recursive: true });
     const nowIso = new Date().toISOString();
     const mitek1 = readMitek1ManifestFromDisk();
+    const sshTarget =
+      mitek1.network?.ssh_target || 'root@mitek-1.binary-hyperspace.internal:2222';
+    const mcpEndpoint = mitek1.network?.mcp_endpoint || 'ssh+mcp://mitek_1/vllm_artymetic';
+
+    const vmNexusNodes = [
+      {
+        id: 'VM_Mitek_1_Mirror_RAID1',
+        name: 'VM_Mitek_1_Mirror_RAID1 (Lustro 1:1 RAID-1 /dev/md0 + DRBD9)',
+        mode: 'HYBRID_SSH_MCP',
+        raidRole: 'RAID1_MIRROR_MITEK1 [UU] 100%',
+        sshTarget,
+        mcpEndpoint: 'ssh+mcp://mitek_1/vllm_artymetic/raid1_mirror',
+        vllmTunnelPort: 8000,
+        cgroupSlice: '/sys/fs/cgroup/vm_nexus/mitek_1_raid1_mirror',
+        vcpu: Math.max(1, realHost.cpuCount),
+        ramGb: Math.max(4, Math.round(realHost.memTotalGb)),
+        status: 'RAID1_MIRROR_SYNCED_1TO1',
+        commander: 'Nikola Mitek',
+      },
+      {
+        id: 'VM_Mitek_1_Core',
+        name: 'VM_Mitek_1_Core (vllm_artymetic)',
+        mode: 'HYBRID_SSH_MCP',
+        raidRole: 'RAID1_CORE_MITEK1 [UU] 100%',
+        sshTarget,
+        mcpEndpoint,
+        vllmTunnelPort: 8000,
+        cgroupSlice: '/sys/fs/cgroup/vm_nexus/mitek_1_core',
+        vcpu: Math.max(1, realHost.cpuCount),
+        ramGb: Math.max(4, Math.round(realHost.memTotalGb)),
+        status: 'CONNECTED_ACTIVE',
+        commander: 'Nikola Mitek',
+      },
+      {
+        id: 'VM_Shadow_01',
+        name: 'VM_Shadow_01 (KVM / Linux_Shadow_SI_VM · Primary Leg 0)',
+        mode: 'HYBRID_SSH_MCP',
+        raidRole: 'RAID1_PRIMARY_ORIGIN [UU] 100%',
+        sshTarget: 'root@vm-shadow-01.binary-hyperspace.internal:2201',
+        mcpEndpoint: 'ssh+mcp://mitek_1/vm_nexus/vm_shadow_01',
+        vllmTunnelPort: 8001,
+        cgroupSlice: '/sys/fs/cgroup/vm_nexus/vm_shadow_01',
+        vcpu: Math.max(1, realHost.cpuCount),
+        ramGb: Math.max(4, Math.round(realHost.memTotalGb)),
+        status: 'CONNECTED_ACTIVE',
+        commander: 'Nikola Mitek',
+      },
+      {
+        id: 'VM_Shadow_02',
+        name: 'VM_Shadow_02 (Świadek SHA-256 RAID-1 i Diagnostyka Mitek_1)',
+        mode: 'HYBRID_SSH_MCP',
+        raidRole: 'RAID1_WITNESS_SHA256 [UU] VERIFIED',
+        sshTarget: 'root@vm-shadow-02.binary-hyperspace.internal:2202',
+        mcpEndpoint: 'ssh+mcp://mitek_1/vm_nexus/vm_shadow_02',
+        vllmTunnelPort: 8002,
+        cgroupSlice: '/sys/fs/cgroup/vm_nexus/vm_shadow_02',
+        vcpu: 2,
+        ramGb: 4,
+        status: 'CONNECTED_ACTIVE',
+        commander: 'Nikola Mitek',
+      },
+      {
+        id: 'VM_Lucy_Mesh_01_10000',
+        name: 'VM_Lucy_Mesh (Kworum RAID-1 i Siatka Lucy_01..Lucy_10000)',
+        mode: 'HYBRID_SSH_MCP',
+        raidRole: 'RAID1_QUORUM_MESH [UU] 100%',
+        sshTarget: 'root@lucy-01.binary-hyperspace.internal:22',
+        mcpEndpoint: 'mcp+tls://lucy-01.binary-hyperspace.mesh:9443',
+        vllmTunnelPort: 8003,
+        cgroupSlice: '/sys/fs/cgroup/vm_nexus/lucy_mesh',
+        vcpu: Math.max(1, realHost.cpuCount),
+        ramGb: Math.max(4, Math.round(realHost.memTotalGb)),
+        status: 'CONNECTED_ACTIVE',
+        commander: 'Nikola Mitek',
+      },
+    ];
+
+    fs.writeFileSync(
+      path.join(manifestDir, 'nodes_map.conf'),
+      [
+        '# VM_Nexus_Core + Macierz Lustrzana RAID-1 (/dev/md0 [UU] 100% · Linux_Shadow_SI_VM <-> Mitek_1)',
+        `# Zsynchronizowano: ${nowIso} | Kernel: ${realHost.kernelRelease} | Silnik 3D: Unreal Engine 5.6 Enterprise Apex`,
+        ...vmNexusNodes.map(
+          (n) =>
+            `${n.id} | RAID=${n.raidRole} | MODE=${n.mode} | SSH=${n.sshTarget} | MCP=${n.mcpEndpoint} | VLLM_PORT=${n.vllmTunnelPort} | STATUS=${n.status}`
+        ),
+      ].join('\n') + '\n',
+      'utf8'
+    );
+
     fs.writeFileSync(
       path.join(manifestDir, 'vm-manifest.json'),
       JSON.stringify(
         {
           vmName: 'Linux_Shadow_SI_VM',
-          hostLocation: 'ai_studio_project',
-          migratedFrom: 'orbital_station',
-          runtimeMode: 'local-project-host',
+          hostLocation: 'Mitek_1',
+          migratedFrom: 'ai_studio_project',
+          runtimeMode: 'mitek-1-spaceship-host-with-local-ui-bridge',
+          unrealEngineEdition:
+            'Unreal Engine 5.6 Enterprise Apex (MegaLights + Lumen GI + Nanite Tessellation + Pixel Streaming 2.0)',
           subagent: 'nikola-aistudio-subagent',
           commandAuthority: 'NIKOLA_MITEK_SUPREME_COMMAND',
           commander: 'Nikola Mitek',
           chatIdentity:
-            'Nikola Mitek (Supreme Commander · Shadow_SI v3.0.0 · Mitek_1 + Flota Lucy_01..Lucy_10000 po SSH+MCP)',
-          sshMcpHybrids: 'CONNECTED_MITEK1_AND_LUCY_01_TO_10000_BINARY_HYPERSPACE',
+            'Nikola Mitek (Supreme Commander · Shadow_SI v3.0.0 · Mitek_1 RAID-1 + Flota Lucy_01..Lucy_10000 po SSH+MCP)',
+          sshMcpHybrids: 'CONNECTED_MITEK1_RAID1_AND_LUCY_01_TO_10000_BINARY_HYPERSPACE',
+          raid1Mirror: {
+            arrayName: '/dev/md0',
+            level: 'RAID-1 (1:1 Mirror Linux_Shadow_SI_VM <-> VM_Mitek_1_Mirror_RAID1 @ Mitek_1)',
+            status: '[2/2] [UU] 100% IN_SYNC',
+            mirrorDir: 'linux_shadow_si_vm/mitek_1_raid1_mirror',
+          },
+          githubBidirectionalSync: {
+            repoName: 'Nicole',
+            branch: 'main',
+            mode: 'BIDIRECTIONAL_PULL_PUSH',
+            secretEnvVar: 'GITHUB_TOKEN',
+          },
           shadowSiDatabase: 'data/shadow-si-state.json',
           mitek1Manifest: 'data/mitek_1_manifest.json',
+          vmNexusConfig: 'linux_shadow_si_vm/nodes_map.conf',
+          vmNexusNodes,
           mitek1AutonomousShip: {
             shipName: mitek1.ship_name || 'Mitek_1',
             callsign: mitek1.callsign || 'MITEK-1',
             engine: mitek1.engine || 'vllm_artymetic',
             command: 'Nikola Mitek (Supreme Command · Cała Infrastruktura)',
-            sshTarget:
-              mitek1.network?.ssh_target || 'root@mitek-1.binary-hyperspace.internal:2222',
-            mcpEndpoint: mitek1.network?.mcp_endpoint || 'ssh+mcp://mitek_1/vllm_artymetic',
-            status: 'CONNECTED_SSH_MCP',
+            sshTarget,
+            mcpEndpoint,
+            status: 'CONNECTED_SSH_MCP_RAID1_MIRROR',
           },
           binaryHyperspaceFleet: 'Lucy_01 .. Lucy_10000 (CONNECTED_SSH_MCP)',
           systemUnlocked: unlocked,
@@ -401,15 +588,16 @@ function writeLocalVmManifest(realHost: ReturnType<typeof readRealHostTelemetry>
       parsed.lastSynchronizedAt = nowIso;
       parsed.commandAuthority = 'NIKOLA_MITEK_SUPREME_COMMAND';
       parsed.commander = 'Nikola Mitek';
-      parsed.sshMcpHybrids = 'CONNECTED_MITEK1_AND_LUCY_01_TO_10000_BINARY_HYPERSPACE';
+      parsed.unrealEngineEdition = 'Unreal Engine 5.6 Enterprise Apex';
+      parsed.sshMcpHybrids = 'CONNECTED_MITEK1_RAID1_AND_LUCY_01_TO_10000_BINARY_HYPERSPACE';
       parsed.nikolaAgent = {
         ...nikolaAgent,
         displayName: 'Nikola Mitek',
         edition: 'Linux Shadow SI v3.0.0',
-        role: 'Supreme Commander — Cała Infrastruktura (Linux_Shadow_SI_VM + Mitek_1 + Lucy_01..Lucy_10000)',
+        role: 'Supreme Commander — Cała Infrastruktura (Linux_Shadow_SI_VM + Mitek_1 RAID-1 + Lucy_01..Lucy_10000)',
         commandAuthority: 'NIKOLA_MITEK_SUPREME_COMMAND',
         status: 'ACTIVE_SYNCHRONIZED',
-        bridgeStatus: 'CONNECTED_SSH_MCP_MITEK1_AND_LUCY_FLEET',
+        bridgeStatus: 'CONNECTED_SSH_MCP_MITEK1_RAID1_AND_LUCY_FLEET',
         bridgeMode: 'SSH_MCP_HYBRID_MITEK1_AND_LUCY_01_TO_10000',
         sshMcpHybridsRemoved: false,
         kernelRootUnlocked: unlocked,
@@ -432,7 +620,7 @@ function writeLocalVmManifest(realHost: ReturnType<typeof readRealHostTelemetry>
           sshTarget:
             mitek1.network?.ssh_target || 'root@mitek-1.binary-hyperspace.internal:2222',
           mcpEndpoint: mitek1.network?.mcp_endpoint || 'ssh+mcp://mitek_1/vllm_artymetic',
-          status: 'CONNECTED_SSH_MCP',
+          status: 'CONNECTED_SSH_MCP_RAID1_MIRROR',
           syncedAt: nowIso,
         },
       ];
@@ -500,18 +688,29 @@ function loadInitialState(): VmTransmissionState {
             ].slice(0, 100)
           : baseLog;
 
+        const migratedStationName =
+          parsed.endpoint.stationName === 'ai_studio_project' ||
+          parsed.endpoint.stationName === 'orbital_station' ||
+          !parsed.endpoint.stationName
+            ? 'Mitek_1'
+            : parsed.endpoint.stationName;
+
         const upgradedEndpoint = {
           ...base.endpoint,
           ...parsed.endpoint,
+          stationName: migratedStationName,
           kernelVersion: realHost.kernelRelease,
-          engineName: 'AI Studio Local Runtime (Linux_Shadow_SI_VM)',
+          engineName:
+            'Unreal Engine 5.6 Enterprise Apex · Host: Statek kosmiczny Mitek_1 (vllm_artymetic · RAID-1 [UU] 100%)',
           transportMode:
             parsed.endpoint.transportMode === 'novnc-rfb'
               ? ('novnc-rfb' as const)
               : ('ue5-pixel-streaming' as const),
-          encryptionLabel: 'Lokalny host AI Studio (zmigrowano z orbital_station)',
+          encryptionLabel:
+            'Double VPN + Host Mitek_1 (SSH+MCP) + RAID-1 [UU] 100% + Unreal Engine 5.6 Enterprise Apex',
         };
         if (
+          parsed.endpoint.stationName !== upgradedEndpoint.stationName ||
           parsed.endpoint.engineName !== upgradedEndpoint.engineName ||
           parsed.endpoint.transportMode !== upgradedEndpoint.transportMode
         ) {
@@ -562,6 +761,7 @@ function loadInitialState(): VmTransmissionState {
               }
             : createInitialFleetState();
 
+        const ghEnv = readServerGithubToken();
         const hydratedState: VmTransmissionState = {
           ...base,
           ...parsed,
@@ -623,6 +823,24 @@ function loadInitialState(): VmTransmissionState {
                   mergedHybrid.primary.mcpEndpoint,
                   Boolean(hsEnv.mcpUrl)
                 ),
+          raidMirror: parsed.raidMirror
+            ? {
+                ...createInitialRaidMirrorState(),
+                ...parsed.raidMirror,
+                vmNodes:
+                  Array.isArray(parsed.raidMirror.vmNodes) &&
+                  parsed.raidMirror.vmNodes.some((n) => n.id === 'VM_Mitek_1_Mirror_RAID1')
+                    ? parsed.raidMirror.vmNodes
+                    : createInitialRaidMirrorState().vmNodes,
+              }
+            : createInitialRaidMirrorState(),
+          githubSync: parsed.githubSync
+            ? {
+                ...createInitialGithubSyncState(undefined, ghEnv.configured, ghEnv.ownerEnv),
+                ...parsed.githubSync,
+                tokenConfiguredInSecrets: ghEnv.configured,
+              }
+            : createInitialGithubSyncState(undefined, ghEnv.configured, ghEnv.ownerEnv),
           chatMessages: hydratedChat,
           metrics: {
             ...base.metrics,
@@ -661,6 +879,8 @@ function loadInitialState(): VmTransmissionState {
     endpoint: {
       ...fresh.endpoint,
       kernelVersion: realHost.kernelRelease,
+      engineName:
+        'Unreal Engine 5.6 Enterprise Apex · AI Studio Local Runtime (Linux_Shadow_SI_VM + Mitek_1 RAID-1)',
     },
     kernelRoot: createInitialKernelRootState(
       fresh.lastSyncedAt,
@@ -765,10 +985,14 @@ async function startServer(): Promise<void> {
       ok: true,
       station: vmState.endpoint.stationName,
       vm: vmState.endpoint.vmName,
+      engine: vmState.endpoint.engineName,
       powerState: vmState.powerState,
       syncRevision: vmState.syncRevision,
       connectedClients: clients.size,
       frameSeq: vmState.metrics.frameSeq,
+      raid1Status: vmState.raidMirror.status,
+      githubRepo: vmState.githubSync.repoName,
+      githubTokenConfigured: vmState.githubSync.tokenConfiguredInSecrets,
     });
   });
 
@@ -776,17 +1000,239 @@ async function startServer(): Promise<void> {
     res.json({ ok: true, state: vmState });
   });
 
-  app.post('/api/system/sync', (req, res) => {
+  app.post('/api/system/sync', async (req, res) => {
     const reason =
       typeof req.body?.reason === 'string' && req.body.reason.trim()
         ? req.body.reason.trim().slice(0, 120)
-        : 'Synchronizacja systemu (klient transmisji)';
+        : 'Synchronizacja systemu (RAID-1 Mitek_1 + GitHub Nicole + Unreal Engine 5.6)';
     const realHost = readRealHostTelemetry();
     writeLocalVmManifest(realHost, vmState.kernelRoot?.unlocked !== false);
-    vmState = syncDeployedManifestsFromDisk(synchronizeSystemState(vmState, reason));
+    const syncedManifests = syncDeployedManifestsFromDisk(synchronizeSystemState(vmState, reason));
+    const ghSynced = await syncGithubNicoleBidirectional(syncedManifests, {
+      workspaceRoot: process.cwd(),
+      direction: syncedManifests.githubSync.syncMode,
+      commitMessage: `[System Sync #${syncedManifests.syncRevision}] ${reason}`,
+    });
+    vmState = {
+      ...ghSynced.state,
+      eventLog: [
+        makeLogEntry(
+          ghSynced.ok ? 'info' : 'warn',
+          'sync',
+          ghSynced.logMessage
+        ),
+        ...ghSynced.state.eventLog,
+      ].slice(0, 100),
+    };
     schedulePersist();
     broadcastWs({ type: 'system:sync', state: vmState, reason });
-    res.json({ ok: true, state: vmState });
+    res.json({ ok: true, githubSync: ghSynced, state: vmState });
+  });
+
+  app.get('/api/github/status', (_req, res) => {
+    const envInfo = readServerGithubToken(vmState.localLockdown.active);
+    res.json({
+      ok: true,
+      githubSync: {
+        ...vmState.githubSync,
+        tokenConfiguredInSecrets: envInfo.configured,
+      },
+      raidMirror: vmState.raidMirror,
+    });
+  });
+
+  app.post('/api/github/config', (req, res) => {
+    const patch = (req.body && typeof req.body === 'object' ? req.body : {}) as GithubConfigPatch;
+    const envInfo = readServerGithubToken(vmState.localLockdown.active);
+    const updated = applyGithubConfigPatch(vmState, patch, envInfo.configured);
+    if (!updated.ok) {
+      res.status(400).json({ ok: false, error: updated.error, state: vmState });
+      return;
+    }
+    vmState = {
+      ...updated.state,
+      eventLog: [
+        makeLogEntry('info', 'sync', updated.logMessage),
+        ...updated.state.eventLog,
+      ].slice(0, 100),
+    };
+    schedulePersist();
+    broadcastWs({ type: 'vm:state', state: vmState });
+    res.json({ ok: true, message: updated.logMessage, state: vmState });
+  });
+
+  app.post('/api/github/sync', async (req, res) => {
+    if (!isLocalOperationPermitted(vmState)) {
+      const blocked = recordDoubleVpnBlockedAttempt(vmState, 'POST /api/github/sync');
+      vmState = blocked.state;
+      broadcastWs({ type: 'vm:state', state: vmState });
+      res.status(403).json({ ok: false, error: blocked.reason, state: vmState });
+      return;
+    }
+    const rawDir = req.body?.direction;
+    const direction =
+      rawDir === 'pull' || rawDir === 'push' || rawDir === 'bidirectional'
+        ? rawDir
+        : vmState.githubSync.syncMode;
+    const commitMessage =
+      typeof req.body?.commitMessage === 'string' ? req.body.commitMessage : undefined;
+
+    const result = await syncGithubNicoleBidirectional(vmState, {
+      workspaceRoot: process.cwd(),
+      direction,
+      commitMessage,
+    });
+    vmState = {
+      ...result.state,
+      eventLog: [
+        makeLogEntry(result.ok ? 'info' : 'error', 'sync', result.logMessage),
+        ...result.state.eventLog,
+      ].slice(0, 100),
+    };
+    schedulePersist();
+    broadcastWs({ type: 'vm:state', state: vmState });
+    if (!result.ok) {
+      res.status(502).json({
+        ok: false,
+        error: result.error || result.logMessage,
+        tokenConfigured: result.tokenConfigured,
+        state: vmState,
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      tokenConfigured: result.tokenConfigured,
+      pulledFiles: result.pulledFiles,
+      pushedFiles: result.pushedFiles,
+      headSha: result.headSha,
+      message: result.logMessage,
+      state: vmState,
+    });
+  });
+
+  app.post('/api/github/webhook', async (req, res) => {
+    const webhookSecret = process.env.GITHUB_WEBHOOK_SECRET?.trim();
+    if (webhookSecret) {
+      const sigHeader = req.header('x-hub-signature-256') ?? '';
+      const hmac =
+        'sha256=' +
+        crypto.createHmac('sha256', webhookSecret).update(JSON.stringify(req.body ?? {})).digest('hex');
+      if (sigHeader !== hmac) {
+        res.status(401).json({ ok: false, error: 'Nieprawidłowy podpis HMAC webhooka GitHub.' });
+        return;
+      }
+    }
+    const result = await syncGithubNicoleBidirectional(vmState, {
+      workspaceRoot: process.cwd(),
+      direction: 'bidirectional',
+      commitMessage: '[GitHub Webhook] Synchronizacja obustronna po zdarzeniu push z repozytorium Nicole',
+    });
+    vmState = result.state;
+    schedulePersist();
+    broadcastWs({ type: 'vm:state', state: vmState });
+    res.json({ ok: result.ok, message: result.logMessage, state: vmState });
+  });
+
+  app.post('/api/raid/sync', (req, res) => {
+    const reason =
+      typeof req.body?.reason === 'string' && req.body.reason.trim()
+        ? req.body.reason.trim().slice(0, 140)
+        : 'Ręczna replikacja lustrzana RAID-1 (1:1) Linux_Shadow_SI_VM -> VM_Mitek_1_Mirror_RAID1 @ Mitek_1';
+    const synced = syncRaid1MirrorToMitek1OnDisk(vmState, process.cwd(), reason);
+    vmState = {
+      ...synced.state,
+      eventLog: [
+        makeLogEntry('info', 'sync', synced.logMessage),
+        ...synced.state.eventLog,
+      ].slice(0, 100),
+    };
+    schedulePersist();
+    broadcastWs({ type: 'vm:state', state: vmState });
+    res.json({
+      ok: true,
+      message: synced.logMessage,
+      checksumSha256: synced.checksumSha256,
+      state: vmState,
+    });
+  });
+
+  app.post('/api/raid/verify', (_req, res) => {
+    const verified = verifyRaid1MirrorIntegrityOnDisk(vmState, process.cwd());
+    vmState = {
+      ...verified.state,
+      eventLog: [
+        makeLogEntry('info', 'sync', verified.logMessage),
+        ...verified.state.eventLog,
+      ].slice(0, 100),
+    };
+    schedulePersist();
+    broadcastWs({ type: 'vm:state', state: vmState });
+    res.json({
+      ok: true,
+      message: verified.logMessage,
+      checksumSha256: verified.checksumSha256,
+      state: vmState,
+    });
+  });
+
+  app.post('/api/raid/vm-node', (req, res) => {
+    const action = req.body?.action === 'spawn' ? 'spawn' : 'mode';
+    if (action === 'spawn') {
+      const spawned = spawnVmNexusNodeInState(vmState, {
+        name: typeof req.body?.name === 'string' ? req.body.name : undefined,
+        role: typeof req.body?.role === 'string' ? req.body.role : undefined,
+        mode:
+          req.body?.mode === 'SSH' ||
+          req.body?.mode === 'MCP' ||
+          req.body?.mode === 'HYBRYDA SSH+MCP'
+            ? req.body.mode
+            : 'HYBRYDA SSH+MCP',
+      });
+      const mirrored = syncRaid1MirrorToMitek1OnDisk(
+        spawned.state,
+        process.cwd(),
+        spawned.logMessage
+      );
+      vmState = {
+        ...mirrored.state,
+        eventLog: [
+          makeLogEntry('info', 'sync', spawned.logMessage),
+          ...mirrored.state.eventLog,
+        ].slice(0, 100),
+      };
+      schedulePersist();
+      broadcastWs({ type: 'vm:state', state: vmState });
+      res.json({ ok: true, node: spawned.node, message: spawned.logMessage, state: vmState });
+      return;
+    }
+
+    const vmId = typeof req.body?.vmId === 'string' ? req.body.vmId : '';
+    const mode =
+      req.body?.mode === 'SSH' || req.body?.mode === 'MCP' || req.body?.mode === 'HYBRYDA SSH+MCP'
+        ? req.body.mode
+        : 'HYBRYDA SSH+MCP';
+    const updated = updateVmNexusNodeModeInState(vmState, vmId, mode);
+    if (!updated.ok) {
+      res.status(400).json({ ok: false, error: updated.error, state: vmState });
+      return;
+    }
+    writeVmNexusNodesMapOnDisk(
+      process.cwd(),
+      updated.state.raidMirror.vmNodes,
+      updated.state.endpoint.kernelVersion,
+      updated.state.raidMirror.systemChecksumSha256
+    );
+    vmState = {
+      ...updated.state,
+      eventLog: [
+        makeLogEntry('info', 'sync', updated.logMessage),
+        ...updated.state.eventLog,
+      ].slice(0, 100),
+    };
+    schedulePersist();
+    broadcastWs({ type: 'vm:state', state: vmState });
+    res.json({ ok: true, message: updated.logMessage, state: vmState });
   });
 
   app.post('/api/system/unlock', (req, res) => {

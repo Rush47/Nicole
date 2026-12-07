@@ -1,15 +1,101 @@
 {
   "vmName": "Linux_Shadow_SI_VM",
-  "hostLocation": "ai_studio_project",
-  "migratedFrom": "orbital_station",
-  "runtimeMode": "local-project-host",
+  "hostLocation": "Mitek_1",
+  "migratedFrom": "ai_studio_project",
+  "runtimeMode": "mitek-1-spaceship-host-with-local-ui-bridge",
+  "unrealEngineEdition": "Unreal Engine 5.6 Enterprise Apex (MegaLights + Lumen GI + Nanite Tessellation + Pixel Streaming 2.0)",
   "subagent": "nikola-aistudio-subagent",
   "commandAuthority": "NIKOLA_MITEK_SUPREME_COMMAND",
   "commander": "Nikola Mitek",
-  "chatIdentity": "Nikola Mitek (Supreme Commander · Shadow_SI v3.0.0 · Mitek_1 + Flota Lucy_01..Lucy_10000 po SSH+MCP)",
-  "sshMcpHybrids": "CONNECTED_MITEK1_AND_LUCY_01_TO_10000_BINARY_HYPERSPACE",
+  "chatIdentity": "Nikola Mitek (Supreme Commander · Shadow_SI v3.0.0 · Mitek_1 RAID-1 + Flota Lucy_01..Lucy_10000 po SSH+MCP)",
+  "sshMcpHybrids": "CONNECTED_MITEK1_RAID1_AND_LUCY_01_TO_10000_BINARY_HYPERSPACE",
+  "raid1Mirror": {
+    "arrayName": "/dev/md0",
+    "level": "RAID-1 (1:1 Mirror Linux_Shadow_SI_VM <-> VM_Mitek_1_Mirror_RAID1 @ Mitek_1)",
+    "status": "[2/2] [UU] 100% IN_SYNC",
+    "mirrorDir": "linux_shadow_si_vm/mitek_1_raid1_mirror"
+  },
+  "githubBidirectionalSync": {
+    "repoName": "Nicole",
+    "branch": "main",
+    "mode": "BIDIRECTIONAL_PULL_PUSH",
+    "secretEnvVar": "GITHUB_TOKEN"
+  },
   "shadowSiDatabase": "data/shadow-si-state.json",
   "mitek1Manifest": "data/mitek_1_manifest.json",
+  "vmNexusConfig": "linux_shadow_si_vm/nodes_map.conf",
+  "vmNexusNodes": [
+    {
+      "id": "VM_Mitek_1_Mirror_RAID1",
+      "name": "VM_Mitek_1_Mirror_RAID1 (Lustro 1:1 RAID-1 /dev/md0 + DRBD9)",
+      "mode": "HYBRID_SSH_MCP",
+      "raidRole": "RAID1_MIRROR_MITEK1 [UU] 100%",
+      "sshTarget": "root@mitek-1.binary-hyperspace.internal:2222",
+      "mcpEndpoint": "ssh+mcp://mitek_1/vllm_artymetic/raid1_mirror",
+      "vllmTunnelPort": 8000,
+      "cgroupSlice": "/sys/fs/cgroup/vm_nexus/mitek_1_raid1_mirror",
+      "vcpu": 8,
+      "ramGb": 12,
+      "status": "RAID1_MIRROR_SYNCED_1TO1",
+      "commander": "Nikola Mitek"
+    },
+    {
+      "id": "VM_Mitek_1_Core",
+      "name": "VM_Mitek_1_Core (vllm_artymetic)",
+      "mode": "HYBRID_SSH_MCP",
+      "raidRole": "RAID1_CORE_MITEK1 [UU] 100%",
+      "sshTarget": "root@mitek-1.binary-hyperspace.internal:2222",
+      "mcpEndpoint": "ssh+mcp://mitek_1/vllm_artymetic",
+      "vllmTunnelPort": 8000,
+      "cgroupSlice": "/sys/fs/cgroup/vm_nexus/mitek_1_core",
+      "vcpu": 8,
+      "ramGb": 12,
+      "status": "CONNECTED_ACTIVE",
+      "commander": "Nikola Mitek"
+    },
+    {
+      "id": "VM_Shadow_01",
+      "name": "VM_Shadow_01 (KVM / Linux_Shadow_SI_VM · Primary Leg 0)",
+      "mode": "HYBRID_SSH_MCP",
+      "raidRole": "RAID1_PRIMARY_ORIGIN [UU] 100%",
+      "sshTarget": "root@vm-shadow-01.binary-hyperspace.internal:2201",
+      "mcpEndpoint": "ssh+mcp://mitek_1/vm_nexus/vm_shadow_01",
+      "vllmTunnelPort": 8001,
+      "cgroupSlice": "/sys/fs/cgroup/vm_nexus/vm_shadow_01",
+      "vcpu": 8,
+      "ramGb": 12,
+      "status": "CONNECTED_ACTIVE",
+      "commander": "Nikola Mitek"
+    },
+    {
+      "id": "VM_Shadow_02",
+      "name": "VM_Shadow_02 (Świadek SHA-256 RAID-1 i Diagnostyka Mitek_1)",
+      "mode": "HYBRID_SSH_MCP",
+      "raidRole": "RAID1_WITNESS_SHA256 [UU] VERIFIED",
+      "sshTarget": "root@vm-shadow-02.binary-hyperspace.internal:2202",
+      "mcpEndpoint": "ssh+mcp://mitek_1/vm_nexus/vm_shadow_02",
+      "vllmTunnelPort": 8002,
+      "cgroupSlice": "/sys/fs/cgroup/vm_nexus/vm_shadow_02",
+      "vcpu": 2,
+      "ramGb": 4,
+      "status": "CONNECTED_ACTIVE",
+      "commander": "Nikola Mitek"
+    },
+    {
+      "id": "VM_Lucy_Mesh_01_10000",
+      "name": "VM_Lucy_Mesh (Kworum RAID-1 i Siatka Lucy_01..Lucy_10000)",
+      "mode": "HYBRID_SSH_MCP",
+      "raidRole": "RAID1_QUORUM_MESH [UU] 100%",
+      "sshTarget": "root@lucy-01.binary-hyperspace.internal:22",
+      "mcpEndpoint": "mcp+tls://lucy-01.binary-hyperspace.mesh:9443",
+      "vllmTunnelPort": 8003,
+      "cgroupSlice": "/sys/fs/cgroup/vm_nexus/lucy_mesh",
+      "vcpu": 8,
+      "ramGb": 12,
+      "status": "CONNECTED_ACTIVE",
+      "commander": "Nikola Mitek"
+    }
+  ],
   "mitek1AutonomousShip": {
     "shipName": "Mitek_1",
     "callsign": "MITEK-1",
@@ -17,7 +103,7 @@
     "command": "Nikola Mitek (Supreme Command · Cała Infrastruktura)",
     "sshTarget": "root@mitek-1.binary-hyperspace.internal:2222",
     "mcpEndpoint": "ssh+mcp://mitek_1/vllm_artymetic",
-    "status": "CONNECTED_SSH_MCP"
+    "status": "CONNECTED_SSH_MCP_RAID1_MIRROR"
   },
   "binaryHyperspaceFleet": "Lucy_01 .. Lucy_10000 (CONNECTED_SSH_MCP)",
   "systemUnlocked": true,
@@ -31,5 +117,5 @@
     "memTotalGb": 12,
     "diskTotalGb": 188.35
   },
-  "syncedAt": "2026-12-07T08:55:29.900Z"
+  "syncedAt": "2026-12-07T11:32:18.844Z"
 }

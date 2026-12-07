@@ -17,10 +17,10 @@ import {
   validateEndpointPatch,
 } from './vmEngine.ts';
 
-describe('ai_studio_project / Linux_Shadow_SI_VM engine (migrated from orbital_station)', () => {
-  it('initializes clean state targeted at local ai_studio_project and Linux_Shadow_SI_VM', () => {
+describe('Mitek_1 / Linux_Shadow_SI_VM engine (host migrated to spaceship Mitek_1)', () => {
+  it('initializes clean state targeted at spaceship Mitek_1 host and Linux_Shadow_SI_VM with identical local interface', () => {
     const state = createInitialVmState('2026-12-07T00:00:00.000Z');
-    assert.equal(state.endpoint.stationName, 'ai_studio_project');
+    assert.equal(state.endpoint.stationName, 'Mitek_1');
     assert.equal(state.endpoint.vmName, 'Linux_Shadow_SI_VM');
     assert.equal(state.endpoint.ipAddress, '127.0.0.1');
     assert.equal(state.powerState, 'RUNNING');

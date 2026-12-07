@@ -2,25 +2,38 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Compass,
+  Cpu,
   Eye,
+  GitBranch,
+  HardDrive,
   LifeBuoy,
+  Link2,
   Lock,
   MessageSquare,
+  Plus,
   Radio,
   RefreshCw,
   Send,
+  Server,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
+  Terminal,
 } from 'lucide-react';
+import { createInitialRaidMirrorState } from '../core/githubRaidMirror';
 import type {
   HyperspacePriority,
   HyperspaceTransmission,
+  VmNexusAttachMode,
+  VmNexusNodeSpec,
   VmTransmissionState,
 } from '../types/transmission';
 
 interface HyperspaceChannelPanelProps {
   state: VmTransmissionState;
   hyperspaceBusy: boolean;
+  raidBusy?: boolean;
+  githubSyncing?: boolean;
   onScanHyperspace: () => Promise<{ ok: boolean; error?: string }>;
   onReplyHyperspace: (
     transmissionId: string,
@@ -30,6 +43,14 @@ interface HyperspaceChannelPanelProps {
     transmissionId: string,
     shipId?: string
   ) => Promise<{ ok: boolean; error?: string }>;
+  onSyncRaidMirror?: (reason?: string) => Promise<{ ok: boolean; error?: string }>;
+  onVerifyRaidMirror?: () => Promise<{ ok: boolean; parityMatch?: boolean; error?: string }>;
+  onUpdateRaidVmNode?: (payload: {
+    action: 'mode' | 'spawn';
+    vmId?: string;
+    mode?: VmNexusAttachMode;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onSyncGithub?: () => Promise<{ ok: boolean; status?: string; message?: string; error?: string }>;
   onAskNikola: (prompt: string) => void;
   onOpenFleetMap: () => void;
   onDisableAirGap: () => Promise<void>;
@@ -66,8 +87,8 @@ const PRIORITY_META: Record<
 };
 
 const QUICK_REPLIES = [
-  'Przyjęto sygnał na orbital_station. Podajcie stan kadłuba, zapas tlenu i dokładny wektor dryfu.',
-  'Szykujemy wsparcie z naszej floty. Utrzymujcie transponder hiperprzestrzenny w trybie ciągłym.',
+  'Mitek_1, potwierdzam odbiór telemetrii po SSH+MCP i parzystość macierzy RAID-1 [2/2] [UU] 100% na VM_Mitek_1_Mirror_RAID1.',
+  'Synchronizuj siatkę Binarnej Hiperprzestrzeni oraz obustronny potok GitHub (repozytorium: Nicole) pod dowództwem Nikoli Mitek.',
 ];
 
 function formatTime(iso: string | null | undefined): string {
@@ -86,9 +107,15 @@ function formatTime(iso: string | null | undefined): string {
 export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
   state,
   hyperspaceBusy,
+  raidBusy = false,
+  githubSyncing = false,
   onScanHyperspace,
   onReplyHyperspace,
   onDispatchRescue,
+  onSyncRaidMirror,
+  onVerifyRaidMirror,
+  onUpdateRaidVmNode,
+  onSyncGithub,
   onAskNikola,
   onOpenFleetMap,
   onDisableAirGap,
@@ -97,12 +124,41 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
   const airGapActive = Boolean(state.localLockdown?.active);
   const externalBlocked = airGapActive || !state.doubleVpn.tunnelActive;
 
+  const raidMirror = useMemo(
+    () =>
+      state.raidMirror ??
+      createInitialRaidMirrorState(
+        state.lastSyncedAt,
+        state.resources.hostTotalVcpu,
+        state.metrics.memTotalGb,
+        state.resources.hostTotalStorageGb
+      ),
+    [
+      state.raidMirror,
+      state.lastSyncedAt,
+      state.resources.hostTotalVcpu,
+      state.metrics.memTotalGb,
+      state.resources.hostTotalStorageGb,
+    ]
+  );
+
+  const vmNexusNodes: VmNexusNodeSpec[] = raidMirror.vmNodes;
+
+  const mitek1Ship = useMemo(
+    () =>
+      state.fleet.assets.find(
+        (asset) => asset.id === 'ship-mitek-1' || asset.callsign === 'MITEK-1'
+      ) ?? null,
+    [state.fleet.assets]
+  );
+
   const [selectedId, setSelectedId] = useState<string>(
     channel.selectedTransmissionId || channel.transmissions[0]?.id || ''
   );
   const [replyText, setReplyText] = useState('');
   const [selectedShipId, setSelectedShipId] = useState<string>('');
   const [localError, setLocalError] = useState<string | null>(null);
+  const [newVmMode, setNewVmMode] = useState<VmNexusAttachMode>('HYBRYDA SSH+MCP');
   const dialogueEndRef = useRef<HTMLDivElement | null>(null);
 
   const transmissions = channel.transmissions;
@@ -118,8 +174,13 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
   );
 
   useEffect(() => {
-    if (channel.selectedTransmissionId && transmissions.some((tx) => tx.id === channel.selectedTransmissionId)) {
-      setSelectedId((prev) => (transmissions.some((tx) => tx.id === prev) ? prev : channel.selectedTransmissionId));
+    if (
+      channel.selectedTransmissionId &&
+      transmissions.some((tx) => tx.id === channel.selectedTransmissionId)
+    ) {
+      setSelectedId((prev) =>
+        transmissions.some((tx) => tx.id === prev) ? prev : channel.selectedTransmissionId
+      );
     }
   }, [channel.selectedTransmissionId, transmissions]);
 
@@ -158,6 +219,35 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
     }
   };
 
+  const handleChangeVmMode = async (vmId: string, nextMode: VmNexusAttachMode) => {
+    if (onUpdateRaidVmNode) {
+      await onUpdateRaidVmNode({ action: 'mode', vmId, mode: nextMode });
+    }
+    const targetTxId = selectedTx?.id || transmissions[0]?.id;
+    if (targetTxId && !externalBlocked) {
+      void onReplyHyperspace(
+        targetTxId,
+        `[vm_link] Przypięto maszynę wirtualną ${vmId} w trybie ${nextMode} w macierzy lustrzanej RAID-1 Mitek_1 (${channel.sshTarget} -> ${channel.mcpEndpoint}).`
+      );
+    }
+  };
+
+  const handleSpawnVm = async () => {
+    if (onUpdateRaidVmNode) {
+      await onUpdateRaidVmNode({ action: 'spawn', mode: newVmMode });
+    }
+    const idx = vmNexusNodes.length + 1;
+    const padded = String(idx).padStart(2, '0');
+    const newId = `VM_Shadow_${padded}`;
+    const targetTxId = selectedTx?.id || transmissions[0]?.id;
+    if (targetTxId && !externalBlocked) {
+      void onReplyHyperspace(
+        targetTxId,
+        `[vm_spawn] Utworzono i zreplikowano w RAID-1 nową maszynę wirtualną ${newId} w trybie ${newVmMode} na statku Mitek_1.`
+      );
+    }
+  };
+
   const distressCount = transmissions.filter((tx) => tx.priority === 'distress').length;
 
   return (
@@ -170,11 +260,13 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
       <div className="border border-slate-800 bg-[#0b1019] px-4 py-2.5 flex items-center justify-between gap-3 flex-wrap xl:flex-nowrap">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono min-w-0">
           <span className="inline-flex items-center gap-1.5 text-cyan-300 font-semibold whitespace-nowrap">
-            <Radio className={`w-4 h-4 ${externalBlocked ? 'text-amber-400' : 'text-cyan-400'}`} />
-            {channel.stationOrigin} · SSH+MCP
+            <Radio className={`w-4 h-4 ${externalBlocked ? 'text-amber-400' : 'text-emerald-400'}`} />
+            Mitek_1 (MITEK-1 · vllm_artymetic) · SSH+MCP · RAID-1 [2/2] [UU]
           </span>
           <span className="text-slate-600">|</span>
           <span className="text-slate-300 truncate">{channel.sshTarget}</span>
+          <span className="text-slate-600">|</span>
+          <span className="text-cyan-300 truncate">{channel.mcpEndpoint}</span>
           <span className="text-slate-600">|</span>
           <span className="text-slate-300 tabular-nums whitespace-nowrap">
             Transmisje: <strong className="text-slate-100">{transmissions.length}</strong>
@@ -183,30 +275,229 @@ export const HyperspaceChannelPanel: React.FC<HyperspaceChannelPanelProps> = ({
             )}
           </span>
           <span className="text-slate-600">|</span>
-          <span className="text-slate-300 tabular-nums whitespace-nowrap">
-            Misje ratunkowe:{' '}
-            <strong className="text-emerald-300">{channel.rescueMissionsDispatched}</strong>
-          </span>
-          <span className="text-slate-600">|</span>
           <span
             data-testid="hyperspace-ai-visibility-indicator"
             className="inline-flex items-center gap-1.5 text-emerald-300 whitespace-nowrap"
           >
             <Eye className="w-3.5 h-3.5" />
-            AI Nikola widzi wszystkie transmisje
+            Lustro 1:1 RAID-1 na Mitek_1 aktywne ({raidMirror.syncPercent}%)
           </span>
         </div>
 
-        <button
-          type="button"
-          data-testid="hyperspace-scan-btn"
-          onClick={() => void handleScan()}
-          disabled={hyperspaceBusy || externalBlocked}
-          className="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-mono font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onSyncRaidMirror && (
+            <button
+              type="button"
+              data-testid="raid-mirror-sync-btn"
+              onClick={() => void onSyncRaidMirror()}
+              disabled={raidBusy}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono font-semibold border border-emerald-500/60 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+            >
+              <HardDrive className={`w-3.5 h-3.5 ${raidBusy ? 'animate-pulse' : ''}`} />
+              Replikuj RAID-1 (1:1 → Mitek_1)
+            </button>
+          )}
+          <button
+            type="button"
+            data-testid="hyperspace-scan-btn"
+            onClick={() => void handleScan()}
+            disabled={hyperspaceBusy || externalBlocked}
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-mono font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${hyperspaceBusy ? 'animate-spin' : ''}`} />
+            Synchronizuj telemetrię Mitek_1
+          </button>
+        </div>
+      </div>
+
+      {/* Live Mitek_1 Telemetry, RAID-1 Mirror Status & VM_Nexus_Core Virtual Machines Module */}
+      <div
+        data-testid="mitek1-hyperspace-live-telemetry"
+        className="border border-cyan-500/30 bg-[#090e17] p-4 space-y-3.5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+              <span className="px-2 py-0.5 bg-emerald-500/15 text-emerald-300 border border-emerald-500/40 font-semibold">
+                POŁĄCZONO: SSH + MCP HYBRYDA · RAID-1 [UU] 100%
+              </span>
+              <span className="text-cyan-300 font-bold">
+                Okręt flagowy: {mitek1Ship?.name ?? 'Mitek_1'} ({mitek1Ship?.callsign ?? 'MITEK-1'})
+              </span>
+              <span className="text-slate-500">·</span>
+              <span className="text-slate-200">
+                Dowódca: <strong>Nikola Mitek (Supreme Command)</strong>
+              </span>
+              <span className="text-slate-500">·</span>
+              <span className="text-purple-300">
+                Silnik 3D: <strong>{state.endpoint.engineName}</strong>
+              </span>
+            </div>
+            <p className="text-xs font-mono text-slate-400">
+              Silnik AI: <span className="text-cyan-300">vllm_artymetic</span> (:8000) · Host:{' '}
+              <span className="text-slate-200">
+                {state.endpoint.stationName} / {state.endpoint.vmName} ⇄ VM_Mitek_1_Mirror_RAID1 ({state.endpoint.kernelVersion})
+              </span>{' '}
+              · CPU <span className="text-emerald-300">{state.metrics.cpuPercent}%</span> · RAM{' '}
+              <span className="text-emerald-300">
+                {state.metrics.memUsedGb}/{state.metrics.memTotalGb} GiB
+              </span>{' '}
+              · GitHub:{' '}
+              <span className="text-cyan-300">
+                repo:{state.githubSync?.repoName ?? 'Nicole'} (obustronny Pull ⇄ Push)
+              </span>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {onVerifyRaidMirror && (
+              <button
+                type="button"
+                data-testid="raid-mirror-verify-btn"
+                onClick={() => void onVerifyRaidMirror()}
+                disabled={raidBusy}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-mono border border-cyan-500/50 bg-[#0d1422] text-cyan-200 hover:border-cyan-400 disabled:opacity-50 cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                Weryfikuj SHA-256 RAID-1
+              </button>
+            )}
+            <select
+              aria-label="Tryb przypięcia nowej maszyny wirtualnej"
+              data-testid="vm-nexus-mode-select"
+              value={newVmMode}
+              onChange={(e) => setNewVmMode(e.target.value as VmNexusAttachMode)}
+              className="bg-[#070b12] border border-slate-700 text-xs font-mono text-slate-100 px-2.5 py-1.5 focus:outline-none focus:border-cyan-400"
+            >
+              <option value="HYBRYDA SSH+MCP">Tryb: HYBRYDA SSH+MCP</option>
+              <option value="SSH">Tryb: SSH</option>
+              <option value="MCP">Tryb: MCP</option>
+            </select>
+            <button
+              type="button"
+              data-testid="vm-nexus-spawn-btn"
+              onClick={() => void handleSpawnVm()}
+              disabled={externalBlocked || raidBusy}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono font-semibold bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Przypnij nową VM (vm_spawn)
+            </button>
+          </div>
+        </div>
+
+        {/* Live RAID-1 Mirror Array Status Card (/dev/md0 1:1 Linux_Shadow_SI_VM <-> VM_Mitek_1_Mirror_RAID1) */}
+        <div
+          data-testid="mitek1-raid1-mirror-status-bar"
+          className="border border-emerald-500/35 bg-[#0b1220] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs font-mono"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${hyperspaceBusy ? 'animate-spin' : ''}`} />
-          Skanuj pasmo
-        </button>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold">
+              <HardDrive className="w-3.5 h-3.5 text-emerald-400" />
+              MACIERZ LUSTRZANA {raidMirror.raidLevel}: {raidMirror.arrayName} [UU] {raidMirror.syncPercent}%
+            </span>
+            <span className="text-slate-600">|</span>
+            <span className="text-slate-300">
+              Primary: <strong className="text-slate-100">{raidMirror.primaryLeg.vmId}</strong> ({raidMirror.primaryLeg.hostLocation})
+            </span>
+            <span className="text-cyan-400 font-bold">⇄ 1:1 ⇄</span>
+            <span className="text-cyan-300">
+              Mirror: <strong className="text-white">{raidMirror.mitek1MirrorLeg.vmId}</strong> (statek Mitek_1)
+            </span>
+            <span className="text-slate-600">|</span>
+            <span className="text-slate-400 tabular-nums">
+              Pliki: <strong className="text-slate-200">{raidMirror.mirroredFilesCount}</strong> · SHA-256:{' '}
+              <code className="text-emerald-300">{raidMirror.systemChecksumSha256.slice(0, 16)}</code>
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="text-slate-400">
+              Katalog lustra: <code className="text-cyan-300">{raidMirror.mirrorDirectory}</code>
+            </span>
+            {onSyncGithub && (
+              <button
+                type="button"
+                data-testid="hyperspace-github-nicole-sync-btn"
+                onClick={() => void onSyncGithub()}
+                disabled={githubSyncing}
+                className="inline-flex items-center gap-1 px-2.5 py-1 border border-cyan-500/50 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20 cursor-pointer"
+              >
+                <GitBranch className="w-3 h-3" />
+                {githubSyncing ? 'GitHub Sync...' : `GitHub: ${state.githubSync?.repoName ?? 'Nicole'} (Pull ⇄ Push)`}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* VM_Nexus_Core Virtual Machines Grid (Includes VM_Mitek_1_Mirror_RAID1 + Mitek_1 VMs) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-2.5">
+          {vmNexusNodes.map((vm) => (
+            <div
+              key={vm.id}
+              data-testid="vm-nexus-node-card"
+              data-vm-id={vm.id}
+              className={`border p-3 flex flex-col justify-between gap-2 text-xs font-mono ${
+                vm.raidMemberRole === 'RAID1_MIRROR_MITEK1'
+                  ? 'border-emerald-500/55 bg-[#0c1724]'
+                  : 'border-slate-800 bg-[#0d1422]'
+              }`}
+            >
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-bold text-slate-100 truncate">
+                    <Server
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        vm.raidMemberRole === 'RAID1_MIRROR_MITEK1'
+                          ? 'text-emerald-400'
+                          : 'text-cyan-400'
+                      }`}
+                    />
+                    {vm.name}
+                  </span>
+                  <span className="text-[10px] px-1.5 py-0.5 bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
+                    {vm.status}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-1 text-[10px] text-emerald-300/90">
+                  <span>{vm.raidMemberRole}</span>
+                  <span className="text-slate-400">{vm.raidParityStatus}</span>
+                </div>
+                <div className="text-[11px] text-slate-300 font-sans line-clamp-2">{vm.role}</div>
+                <div className="text-[10px] text-slate-400 truncate" title={vm.sshTarget}>
+                  <Terminal className="w-3 h-3 inline mr-1 text-cyan-400" />
+                  {vm.sshTarget}
+                </div>
+                <div className="text-[10px] text-cyan-300/90 truncate" title={vm.mcpEndpoint}>
+                  <Link2 className="w-3 h-3 inline mr-1 text-emerald-400" />
+                  {vm.mcpEndpoint}
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                  <Cpu className="w-3 h-3 text-slate-500" />
+                  {vm.vcpu} vCPU · {vm.ramGb} GiB
+                </span>
+                <div className="inline-flex items-center gap-1">
+                  {(['SSH', 'MCP', 'HYBRYDA SSH+MCP'] as VmNexusAttachMode[]).map((modeOption) => (
+                    <button
+                      key={modeOption}
+                      type="button"
+                      onClick={() => void handleChangeVmMode(vm.id, modeOption)}
+                      className={`px-1.5 py-0.5 text-[10px] font-mono border cursor-pointer transition-colors ${
+                        vm.mode === modeOption
+                          ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200 font-semibold'
+                          : 'border-slate-700 bg-[#080c14] text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {modeOption === 'HYBRYDA SSH+MCP' ? 'HYBRYDA' : modeOption}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
 
       {/* Air-Gap / External Block Notice */}

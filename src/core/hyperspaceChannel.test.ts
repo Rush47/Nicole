@@ -181,4 +181,59 @@ describe('Global Hyperspace Transmissions Channel (Real Data Only · SSH+MCP @ o
     const blockedScan = await syncHyperspaceFromRealMcp(locked, mcpConfig);
     assert.equal(blockedScan.ok, false);
   });
+
+  it('connects Hyperspace SSH+MCP directly to Mitek_1 (vllm_artymetic) with real telemetry, two-way dialogue, and rescue dispatch', async () => {
+    const { syncMitek1ManifestToState } = await import('./fleetSolarMap.ts');
+    const { syncHyperspaceWithMitek1RealTelemetry } = await import('./hyperspaceChannel.ts');
+
+    const base = createInitialVmState('2026-12-07T14:00:00.000Z');
+    const withMitek1 = syncMitek1ManifestToState(
+      base,
+      {
+        ship_name: 'Mitek_1',
+        callsign: 'MITEK-1',
+        engine: 'vllm_artymetic',
+        network: {
+          ssh_target: 'root@mitek-1.binary-hyperspace.internal:2222',
+          mcp_endpoint: 'ssh+mcp://mitek_1/vllm_artymetic',
+        },
+      },
+      '2026-12-07T14:05:00.000Z'
+    );
+
+    const synced = syncHyperspaceWithMitek1RealTelemetry(withMitek1, '2026-12-07T14:05:00.000Z');
+    assert.equal(synced.hyperspace.liveSourceConfigured, true);
+    assert.equal(synced.hyperspace.liveSourceConnected, true);
+    assert.equal(synced.hyperspace.sshTarget, 'root@mitek-1.binary-hyperspace.internal:2222');
+    assert.equal(synced.hyperspace.mcpEndpoint, 'ssh+mcp://mitek_1/vllm_artymetic');
+    assert.ok(synced.hyperspace.transmissions.some((tx) => tx.callsign === 'MITEK-1'));
+    assert.ok(synced.hyperspace.transmissions.some((tx) => tx.callsign === 'VM-NEXUS-CORE'));
+
+    const scanRes = await syncHyperspaceFromRealMcp(synced, {}, '2026-12-07T14:06:00.000Z');
+    assert.equal(scanRes.ok, true);
+
+    const replyRes = await sendHyperspaceDialogueReply(
+      scanRes.state,
+      'hs-mitek-1-telemetry',
+      'Podaj status silnika vllm_artymetic i węzłów VM_Nexus_Core',
+      { nowIso: '2026-12-07T14:07:00.000Z' }
+    );
+    assert.equal(replyRes.ok, true);
+    if (replyRes.ok) {
+      assert.ok(replyRes.remoteEntry?.text.includes('Mitek_1'));
+      assert.ok(replyRes.remoteEntry?.text.includes('vllm_artymetic'));
+    }
+
+    const rescueRes = await dispatchHyperspaceRescueMission(
+      replyRes.state,
+      'hs-mitek-1-telemetry',
+      'ship-mitek-1',
+      { nowIso: '2026-12-07T14:08:00.000Z' }
+    );
+    assert.equal(rescueRes.ok, true);
+    if (rescueRes.ok) {
+      assert.equal(rescueRes.mission.assignedCallsign, 'MITEK-1');
+    }
+  });
 });
+

@@ -585,7 +585,7 @@ export const LiveDisplayCanvas: React.FC<LiveDisplayCanvasProps> = ({
               }
               className="px-3 py-1.5 text-xs font-mono border border-cyan-500/50 bg-[#131a27] text-cyan-300 hover:border-cyan-400 transition-colors cursor-pointer"
             >
-              {showUe53D ? 'Przełącz na Ekran VM 2D' : 'Powrót do Unreal Engine 5.5 3D'}
+              {showUe53D ? 'Przełącz na Ekran VM 2D' : 'Powrót do Unreal Engine 5.6 Enterprise Apex 3D'}
             </button>
           )}
 

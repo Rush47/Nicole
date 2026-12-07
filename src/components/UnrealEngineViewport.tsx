@@ -59,7 +59,7 @@ function drawHoloscreenTexture(
 
   ctx.fillStyle = '#38bdf8';
   ctx.font = '700 18px "JetBrains Mono", monospace';
-  ctx.fillText(`UNREAL ENGINE 5.5 :: ${state.endpoint.vmName}`, 24, 38);
+  ctx.fillText(`UNREAL ENGINE 5.6 ENTERPRISE APEX :: ${state.endpoint.vmName}`, 24, 38);
 
   const isAirGap = Boolean(state.localLockdown?.active);
   ctx.fillStyle = isAirGap
@@ -623,12 +623,12 @@ export const UnrealEngineViewport: React.FC<UnrealEngineViewportProps> = ({
       <div className="relative aspect-video w-full overflow-hidden bg-[#050810]">
         <img
           src={MEDIA_ASSETS.ue5_orbital_bay}
-          alt="Podgląd zatoki obliczeniowej Unreal Engine 5.5 orbital_station"
+          alt="Podgląd zatoki obliczeniowej Unreal Engine 5.6 Enterprise Apex orbital_station"
           referrerPolicy="no-referrer"
           className="w-full h-full object-cover opacity-85"
         />
         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent p-4 text-xs font-mono text-slate-200">
-          Unreal Engine 5.5 · tryb obrazu awaryjnego (WebGL niedostępny w tej przeglądarce)
+          Unreal Engine 5.6 Enterprise Apex · tryb obrazu awaryjnego (WebGL niedostępny w tej przeglądarce)
         </div>
       </div>
     );
@@ -644,9 +644,9 @@ export const UnrealEngineViewport: React.FC<UnrealEngineViewportProps> = ({
 
       {/* Minimal Top-Left Unreal Engine Spec Label (no backdrop-blur over WebGL) */}
       <div className="pointer-events-none absolute top-3 left-3 z-10 bg-[#070a12]/90 border border-slate-800 px-3 py-1.5 text-[11px] font-mono text-slate-200 flex items-center gap-2">
-        <span className="text-cyan-400 font-semibold">UNREAL ENGINE 5.5</span>
+        <span className="text-cyan-400 font-semibold">UNREAL ENGINE 5.6 ENTERPRISE APEX</span>
         <span className="text-slate-600">·</span>
-        <span>{renderMode === 'nanite-wireframe' ? 'Nanite Wireframe' : 'Lumen PBR 3D'}</span>
+        <span>{renderMode === 'nanite-wireframe' ? 'Nanite Tessellation Wireframe' : 'MegaLights + Lumen GI 3D'}</span>
         <span className="text-slate-600">·</span>
         <span className="tabular-nums">{state.metrics.fps} FPS</span>
       </div>

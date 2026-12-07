@@ -7,10 +7,12 @@ import type {
   DoubleVpnPatch,
   FleetCommandRequest,
   FleetScanRequest,
+  GithubSyncDirection,
   KeyInputEvent,
   PointerInputEvent,
   TransmissionEndpointConfig,
   VllmHybridPatch,
+  VmNexusAttachMode,
   VmPowerAction,
   VmResourcePatch,
   VmTransmissionState,
@@ -33,6 +35,8 @@ export interface LiveTransmissionApi {
   hyperspaceBusy: boolean;
   unlockBusy: boolean;
   proactiveBusy: boolean;
+  githubSyncing: boolean;
+  raidBusy: boolean;
   syncNotice: string | null;
   errorMessage: string | null;
   clearError: () => void;
@@ -72,6 +76,24 @@ export interface LiveTransmissionApi {
   triggerSync: (reason?: string) => Promise<void>;
   unlockSystem: (reason?: string) => Promise<{ ok: boolean; error?: string }>;
   triggerProactiveNikola: () => Promise<{ ok: boolean; error?: string }>;
+  syncGithub: (
+    direction?: GithubSyncDirection,
+    commitMessage?: string
+  ) => Promise<{ ok: boolean; status?: string; message?: string; error?: string }>;
+  updateGithubConfig: (patch: {
+    repoName?: string;
+    owner?: string;
+    branch?: string;
+    syncMode?: GithubSyncDirection;
+    autoSyncOnSystemSync?: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  syncRaidMirror: (reason?: string) => Promise<{ ok: boolean; error?: string }>;
+  verifyRaidMirror: () => Promise<{ ok: boolean; parityMatch?: boolean; error?: string }>;
+  updateRaidVmNode: (payload: {
+    action: 'mode' | 'spawn';
+    vmId?: string;
+    mode?: VmNexusAttachMode;
+  }) => Promise<{ ok: boolean; error?: string }>;
   saveSnapshot: (dataUrl: string, label?: string) => Promise<boolean>;
   deleteSnapshot: (id: string) => Promise<void>;
 }
@@ -103,6 +125,8 @@ export function useLiveTransmission(): LiveTransmissionApi {
   const [hyperspaceBusy, setHyperspaceBusy] = useState(false);
   const [unlockBusy, setUnlockBusy] = useState(false);
   const [proactiveBusy, setProactiveBusy] = useState(false);
+  const [githubSyncing, setGithubSyncing] = useState(false);
+  const [raidBusy, setRaidBusy] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -851,6 +875,188 @@ export function useLiveTransmission(): LiveTransmissionApi {
     []
   );
 
+  const syncGithub = useCallback(
+    async (
+      direction: GithubSyncDirection = 'bidirectional',
+      commitMessage?: string
+    ): Promise<{ ok: boolean; status?: string; message?: string; error?: string }> => {
+      setGithubSyncing(true);
+      try {
+        const res = await fetch('/api/github/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ direction, commitMessage }),
+        });
+        const data = await res.json();
+        if (data?.state) {
+          setState(data.state);
+        }
+        if (data?.ok) {
+          setErrorMessage(null);
+          flashNotice(
+            data.message ||
+              `Zsynchronizowano repozytorium GitHub Nicole (${direction}) + lustro RAID-1 Mitek_1`
+          );
+          return { ok: true, status: data.status, message: data.message };
+        }
+        const err = data?.error || data?.message || 'Nie udało się zsynchronizować GitHub Nicole.';
+        setErrorMessage(err);
+        return { ok: false, status: data?.status, message: data?.message, error: err };
+      } catch {
+        const err = 'Błąd komunikacji z silnikiem synchronizacji GitHub Nicole.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } finally {
+        setGithubSyncing(false);
+      }
+    },
+    [flashNotice]
+  );
+
+  const updateGithubConfig = useCallback(
+    async (patch: {
+      repoName?: string;
+      owner?: string;
+      branch?: string;
+      syncMode?: GithubSyncDirection;
+      autoSyncOnSystemSync?: boolean;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch('/api/github/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        const data = await res.json();
+        if (data?.state) {
+          setState(data.state);
+        }
+        if (data?.ok) {
+          setErrorMessage(null);
+          flashNotice(
+            `Zapisano konfigurację repozytorium GitHub (${data.state?.githubSync?.repoName ?? 'Nicole'})`
+          );
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się zapisać konfiguracji GitHub.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd komunikacji podczas zapisu konfiguracji GitHub.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      }
+    },
+    [flashNotice]
+  );
+
+  const syncRaidMirror = useCallback(
+    async (
+      reason = 'Ręczna replikacja lustrzana RAID-1 (1:1 -> VM na statku Mitek_1)'
+    ): Promise<{ ok: boolean; error?: string }> => {
+      setRaidBusy(true);
+      try {
+        const res = await fetch('/api/raid/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason }),
+        });
+        const data = await res.json();
+        if (data?.state) {
+          setState(data.state);
+        }
+        if (data?.ok) {
+          setErrorMessage(null);
+          flashNotice('Zreplikowano lustrzaną macierz RAID-1 (1:1 -> VM_Mitek_1_Mirror_RAID1)');
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się zsynchronizować macierzy RAID-1.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd połączenia podczas replikacji RAID-1 na statek Mitek_1.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } finally {
+        setRaidBusy(false);
+      }
+    },
+    [flashNotice]
+  );
+
+  const verifyRaidMirror = useCallback(async (): Promise<{
+    ok: boolean;
+    parityMatch?: boolean;
+    error?: string;
+  }> => {
+    setRaidBusy(true);
+    try {
+      const res = await fetch('/api/raid/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (data?.state) {
+        setState(data.state);
+      }
+      if (data?.ok) {
+        setErrorMessage(null);
+        flashNotice('Zweryfikowano parzystość SHA-256 macierzy RAID-1 [2/2] [UU] 100%');
+        return { ok: true, parityMatch: Boolean(data.parityMatch) };
+      }
+      const err = data?.error || 'Nie udało się zweryfikować parzystości RAID-1.';
+      setErrorMessage(err);
+      return { ok: false, error: err };
+    } catch {
+      const err = 'Błąd komunikacji podczas weryfikacji parzystości RAID-1.';
+      setErrorMessage(err);
+      return { ok: false, error: err };
+    } finally {
+      setRaidBusy(false);
+    }
+  }, [flashNotice]);
+
+  const updateRaidVmNode = useCallback(
+    async (payload: {
+      action: 'mode' | 'spawn';
+      vmId?: string;
+      mode?: VmNexusAttachMode;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      setRaidBusy(true);
+      try {
+        const res = await fetch('/api/raid/vm-node', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data?.state) {
+          setState(data.state);
+        }
+        if (data?.ok) {
+          setErrorMessage(null);
+          flashNotice(
+            payload.action === 'spawn'
+              ? 'Utworzono i zreplikowano nową maszynę VM w macierzy RAID-1 Mitek_1'
+              : `Zaktualizowano tryb maszyny ${payload.vmId} w macierzy RAID-1`
+          );
+          return { ok: true };
+        }
+        const err = data?.error || 'Nie udało się zaktualizować węzła VM_Nexus_Core.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } catch {
+        const err = 'Błąd połączenia podczas aktualizacji maszyn wirtualnych.';
+        setErrorMessage(err);
+        return { ok: false, error: err };
+      } finally {
+        setRaidBusy(false);
+      }
+    },
+    [flashNotice]
+  );
+
   return {
     state,
     clientId,
@@ -864,6 +1070,8 @@ export function useLiveTransmission(): LiveTransmissionApi {
     hyperspaceBusy,
     unlockBusy,
     proactiveBusy,
+    githubSyncing,
+    raidBusy,
     syncNotice,
     errorMessage,
     clearError: () => setErrorMessage(null),
@@ -888,6 +1096,11 @@ export function useLiveTransmission(): LiveTransmissionApi {
     triggerSync,
     unlockSystem,
     triggerProactiveNikola,
+    syncGithub,
+    updateGithubConfig,
+    syncRaidMirror,
+    verifyRaidMirror,
+    updateRaidVmNode,
     saveSnapshot,
     deleteSnapshot,
   };

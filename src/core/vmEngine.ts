@@ -20,6 +20,10 @@ import type {
 } from '../types/transmission';
 import { createInitialDoubleVpnPolicy } from './doubleVpnGuard';
 import { advanceFleetOrbits, createInitialFleetState } from './fleetSolarMap';
+import {
+  createInitialGithubSyncState,
+  createInitialRaidMirrorState,
+} from './githubRaidMirror';
 import { createInitialHyperspaceState } from './hyperspaceChannel';
 import { createInitialLocalLockdownState } from './localFleetLockdown';
 import { createInitialLucyNotificationsState } from './lucyInfraNotifications';
@@ -212,26 +216,28 @@ export function createInitialVmState(
     lastSyncedAt: nowIso,
     powerState: 'RUNNING',
     endpoint: {
-      stationName: 'ai_studio_project',
+      stationName: 'Mitek_1',
       vmName: 'Linux_Shadow_SI_VM',
-      engineName: 'AI Studio Local Runtime (Linux_Shadow_SI_VM)',
+      engineName:
+        'Unreal Engine 5.6 Enterprise Apex · Host: Statek kosmiczny Mitek_1 (vllm_artymetic · RAID-1 [UU] 100%)',
       kernelVersion: 'Linux 6.12.14-ai-studio-local x86_64',
       ipAddress: '127.0.0.1',
       transportMode: 'ue5-pixel-streaming',
       remoteWsUrl: 'ws://localhost:3000/ws/live-transmission',
       quality: '1080p30',
-      encryptionLabel: 'Lokalny host AI Studio (KERNEL /root odblokowany)',
+      encryptionLabel:
+        'Host: Statek kosmiczny Mitek_1 (SSH+MCP · Double VPN · RAID-1 [UU] 100% · KERNEL /root odblokowany)',
     },
     kernelRoot: createInitialKernelRootState(nowIso),
     vllmHybrid: {
       autoFailover: true,
       primary: {
         id: 'orbital_station',
-        label: 'ai_studio_project (Lokalny host · zmigrowano z orbital_station)',
+        label: 'Mitek_1 (Host główny Linux_Shadow_SI_VM · vllm_artymetic)',
         role: 'primary',
-        sshTarget: 'local@ai-studio-project:22',
+        sshTarget: 'root@mitek-1.binary-hyperspace.internal:2222',
         sshTunnelPort: 8000,
-        mcpEndpoint: 'mcp://ai_studio_project/linux_shadow_si_vm',
+        mcpEndpoint: 'ssh+mcp://mitek_1/vllm_artymetic',
         vllmModel: 'Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8',
         enabled: true,
         health: 'ONLINE',
@@ -251,8 +257,9 @@ export function createInitialVmState(
       },
       telemetry: {
         activeNodeId: 'orbital_station',
-        activeNodeLabel: 'ai_studio_project (Lokalny host)',
-        transportPath: 'LOCAL(ai_studio_project) -> Subagent Nikola / MCP',
+        activeNodeLabel: 'Mitek_1 (Host główny Linux_Shadow_SI_VM)',
+        transportPath:
+          'SSH+MCP(root@mitek-1.binary-hyperspace.internal:2222) -> Host Mitek_1 (vllm_artymetic:8000)',
         model: 'Qwen/Qwen3-Coder-30B-A3B-Instruct-FP8',
         usedFallback: false,
         executionMode: 'hybrid-bridge',
@@ -275,9 +282,11 @@ export function createInitialVmState(
     ),
     hyperspace: createInitialHyperspaceState(
       nowIso,
-      'operator@orbital-station.internal:22',
-      'ssh+mcp://orbital_station/vm-exec-bridge'
+      'root@mitek-1.binary-hyperspace.internal:2222',
+      'ssh+mcp://mitek_1/vllm_artymetic'
     ),
+    raidMirror: createInitialRaidMirrorState(nowIso),
+    githubSync: createInitialGithubSyncState(nowIso),
     chatMessages: [],
     metrics: {
       frameSeq: 16,
@@ -306,17 +315,17 @@ export function createInitialVmState(
     consoleLines: [
       makeConsoleEntry(
         'system',
-        '[MIGRACJA ZAKOŃCZONA] Zmigrowano Linux_Shadow_SI_VM ze stacji orbital_station z powrotem do lokalnego projektu AI Studio (ai_studio_project).',
+        '[MIGRACJA HOSTA ZAKOŃCZONA] Zmigrowano hosta maszyny Linux_Shadow_SI_VM na statek kosmiczny Mitek_1 (MITEK-1 · vllm_artymetic · RAID-1 /dev/md0 [2/2] [UU] 100%).',
         nowIso
       ),
       makeConsoleEntry(
         'vllm',
-        '[Subagent Nikola · AI Studio] Maszyna Linux_Shadow_SI_VM działa lokalnie w katalogu projektu (manifest: linux_shadow_si_vm/vm-manifest.json).',
+        '[Host: Statek kosmiczny Mitek_1 · Subagent Nikola] Zachowano ten sam interfejs WebSocket/REST (127.0.0.1:3000 ⇄ root@mitek-1.binary-hyperspace.internal:2222).',
         nowIso
       ),
       makeConsoleEntry(
         'stdout',
-        'Linux Linux_Shadow_SI_VM (lokalny host ai_studio_project) — realna telemetria systemu Linux aktywna',
+        'Linux Linux_Shadow_SI_VM @ Host Mitek_1 — realna telemetria systemu Linux, macierz RAID-1 i Unreal Engine 5.6 Enterprise Apex aktywne',
         nowIso
       ),
     ],
@@ -325,13 +334,13 @@ export function createInitialVmState(
       makeLogEntry(
         'info',
         'sync',
-        'Zmigrowano maszynę Linux_Shadow_SI_VM ze stacji orbital_station z powrotem do projektu AI Studio (ai_studio_project).',
+        'Zmigrowano hosta maszyny Linux_Shadow_SI_VM bezpośrednio na statek kosmiczny Mitek_1 z zachowaniem tego samego interfejsu operatora.',
         nowIso
       ),
       makeLogEntry(
         'info',
         'stream',
-        'Lokalny kanał WebSocket (/ws/live-transmission) i realna telemetria hosta aktywne.',
+        'Tunel interfejsu WebSocket (/ws/live-transmission ⇄ Mitek_1 SSH+MCP) i macierz lustrzana RAID-1 aktywne.',
         nowIso
       ),
     ],
@@ -704,9 +713,15 @@ export function executeVmCommand(
   } else if (lower === 'hostnamectl') {
     responseLines = [
       { stream: 'stdout', text: `   Static hostname: ${state.endpoint.vmName}` },
-      { stream: 'stdout', text: `      Host runtime: ${state.endpoint.stationName} (zmigrowano z orbital_station)` },
-      { stream: 'stdout', text: '    Virtualization: ai-studio-container' },
-      { stream: 'stdout', text: '  Operating System: Linux (AI Studio Local Project Runtime)' },
+      {
+        stream: 'stdout',
+        text: `      Host runtime: ${state.endpoint.stationName} (Statek kosmiczny Mitek_1 · MITEK-1 · SSH+MCP RAID-1)`,
+      },
+      { stream: 'stdout', text: '    Virtualization: kvm-mitek1-hyperspace-raid1' },
+      {
+        stream: 'stdout',
+        text: '  Operating System: Linux (Host: Statek kosmiczny Mitek_1 · Ten sam interfejs dostępny)',
+      },
       { stream: 'stdout', text: `            Kernel: ${state.endpoint.kernelVersion}` },
     ];
   } else if (lower === 'uptime') {
@@ -738,7 +753,7 @@ export function executeVmCommand(
       },
       {
         stream: 'stdout',
-        text: `overlay         ${m.diskTotalGb}G  ${m.diskUsedGb}G  ${avail}G  ${pct}% /`,
+        text: `/dev/md0        ${m.diskTotalGb}G  ${m.diskUsedGb}G  ${avail}G  ${pct}% / (RAID-1 Host Mitek_1)`,
       },
     ];
   } else if (lower === 'ip a' || lower === 'ip addr') {
@@ -746,7 +761,7 @@ export function executeVmCommand(
       { stream: 'stdout', text: '1: lo: <LOOPBACK,UP> inet 127.0.0.1/8 scope host lo' },
       {
         stream: 'stdout',
-        text: `2: local0: <UP> inet ${state.endpoint.ipAddress} (lokalny projekt AI Studio: ${state.endpoint.stationName})`,
+        text: `2: mitek0: <UP> inet ${state.endpoint.ipAddress} (Host: Statek kosmiczny ${state.endpoint.stationName} · tunel interfejsu SSH+MCP)`,
       },
     ];
   } else if (lower === 'ps aux' || lower === 'top') {
@@ -754,20 +769,23 @@ export function executeVmCommand(
       { stream: 'stdout', text: 'USER       PID %CPU %MEM COMMAND' },
       {
         stream: 'stdout',
-        text: `node       101  ${round(m.cpuPercent, 1)}  ${round((m.memUsedGb / Math.max(0.1, m.memTotalGb)) * 100, 1)} tsx server.ts (Linux_Shadow_SI_VM @ ai_studio_project)`,
+        text: `root       101  ${round(m.cpuPercent, 1)}  ${round((m.memUsedGb / Math.max(0.1, m.memTotalGb)) * 100, 1)} tsx server.ts (Linux_Shadow_SI_VM @ Host: Statek kosmiczny Mitek_1)`,
       },
       {
         stream: 'stdout',
-        text: 'node       102  0.2  0.8 nikola-aistudio-subagent (Gemini function-calling runtime)',
+        text: 'root       102  0.2  0.8 nikola-aistudio-subagent (vllm_artymetic · Mitek_1 SSH+MCP)',
       },
     ];
   } else if (lower.startsWith('systemctl status')) {
     responseLines = [
       {
         stream: 'stdout',
-        text: '● linux-shadow-si-vm.service - Linux_Shadow_SI_VM (Lokalny projekt AI Studio)',
+        text: '● linux-shadow-si-vm.service - Linux_Shadow_SI_VM (Host: Statek kosmiczny Mitek_1)',
       },
-      { stream: 'stdout', text: '     Host: ai_studio_project (zmigrowano z orbital_station)' },
+      {
+        stream: 'stdout',
+        text: '     Host: Mitek_1 (zmigrowano na statek kosmiczny Mitek_1 · ten sam interfejs aktywny)',
+      },
       {
         stream: 'stdout',
         text: `     Active: active (running) · uptime ${formatUptime(m.uptimeSec)}`,
@@ -780,8 +798,14 @@ export function executeVmCommand(
   } else if (lower.startsWith('dmesg')) {
     responseLines = [
       { stream: 'stdout', text: `[    0.000000] ${state.endpoint.kernelVersion}` },
-      { stream: 'stdout', text: '[    0.840000] linux-shadow-si-vm: migrated from orbital_station -> ai_studio_project' },
-      { stream: 'stdout', text: '[    1.120000] ws-bridge: listening locally on port 3000 (/ws/live-transmission)' },
+      {
+        stream: 'stdout',
+        text: '[    0.840000] linux-shadow-si-vm: host migrated to spaceship Mitek_1 (RAID-1 /dev/md0 [2/2] [UU] 100%)',
+      },
+      {
+        stream: 'stdout',
+        text: '[    1.120000] ws-bridge: preserving identical UI & WebSocket interface on port 3000 (/ws/live-transmission)',
+      },
     ];
   } else if (lower === 'ls' || lower === 'ls -la') {
     responseLines = [

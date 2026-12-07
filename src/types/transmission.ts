@@ -312,7 +312,44 @@ export interface SensorContact {
   distanceKm: number;
   bearingDeg: number;
   signatureStrength: number;
-  threatLevel: 'friendly' | 'neutral' | 'anomaly';
+  threatLevel: 'friendly' | 'neutral' | 'anomaly' | 'hostile' | 'unknown';
+}
+
+export type TacticalContactAffiliation = 'hostile' | 'unknown';
+
+export interface TacticalSolarContact {
+  id: string;
+  callsign: string;
+  name: string;
+  affiliation: TacticalContactAffiliation;
+  vesselClass: string;
+  threatSeverity: 'CRITICAL' | 'HIGH' | 'ANOMALY_UAP' | 'UNKNOWN_SIGNAL';
+  orbitBodyId: string;
+  sector: string;
+  orbitAu: number;
+  sceneRadius: number;
+  angleRad: number;
+  angularSpeed: number;
+  elevation: number;
+  velocityKms: number;
+  headingDeg: number;
+  hullIntegrityPct: number;
+  shieldOrEnergyPct: number;
+  weaponsOrEmissionProfile: string;
+  detectedByAssetId: string;
+  detectedByCallsign: string;
+  sshMcpSourceRoute: string;
+  mcpSensorTool: string;
+  distanceFromDetectorKm: number;
+  bearingDeg: number;
+  signatureStrengthPct: number;
+  signalToNoiseDb: number;
+  thermalSignatureK: number;
+  radiationMsvH: number;
+  gravityAnomalyG: number;
+  emSignatureThz: string;
+  tacticalAssessment: string;
+  lockedByAssetId?: string | null;
 }
 
 export interface FleetSensorScan {
@@ -361,6 +398,7 @@ export interface FleetAsset {
 export interface FleetState {
   systemName: string;
   selectedAssetId: string;
+  selectedTacticalContactId?: string;
   lastGlobalSweepAt: string;
   totalScansCount: number;
   activeMcpRoute: string;
@@ -368,6 +406,7 @@ export interface FleetState {
   usedFallback: boolean;
   planets: SolarPlanet[];
   assets: FleetAsset[];
+  tacticalContacts?: TacticalSolarContact[];
 }
 
 export interface FleetScanRequest {
@@ -378,8 +417,9 @@ export interface FleetScanRequest {
 
 export interface FleetCommandRequest {
   assetId: string;
-  action: 'select' | 'plot-course';
+  action: 'select' | 'plot-course' | 'lock-target' | 'intercept-target';
   targetPlanetId?: string;
+  targetContactId?: string;
 }
 
 export type HybridNodeId = 'orbital_station' | 'lucy_01';
@@ -671,6 +711,122 @@ export interface KernelRootState {
   unlockedAt: string;
 }
 
+export type VmNexusAttachMode = 'SSH' | 'MCP' | 'HYBRYDA SSH+MCP';
+
+export interface VmNexusNodeSpec {
+  id: string;
+  name: string;
+  role: string;
+  mode: VmNexusAttachMode;
+  sshTarget: string;
+  mcpEndpoint: string;
+  vllmPort: number;
+  vcpu: number;
+  ramGb: number;
+  storageGb: number;
+  status: 'POŁĄCZONA' | 'REPLIKACJA RAID-1' | 'SYNCHRONIZACJA';
+  raidMemberRole:
+    | 'RAID1_PRIMARY_ORIGIN'
+    | 'RAID1_MIRROR_MITEK1'
+    | 'RAID1_CORE_MITEK1'
+    | 'RAID1_WITNESS_SHA256'
+    | 'RAID1_QUORUM_MESH';
+  raidDevice: string;
+  raidParityStatus: '[UU] 100% SYNCED' | '[U_] REBUILDING' | '[UU] VERIFIED';
+  mirroredSystemPath: string;
+  lastMirroredAt: string;
+}
+
+export interface RaidMirrorLegSpec {
+  legIndex: 0 | 1;
+  label: string;
+  vmId: string;
+  hostLocation: string;
+  devicePath: string;
+  sshTarget: string;
+  mcpEndpoint: string;
+  state: 'IN_SYNC' | 'REBUILDING' | 'VERIFIED';
+  syncedBlocks: number;
+  totalBlocks: number;
+  checksumSha256: string;
+}
+
+export interface RaidMirrorEventEntry {
+  id: string;
+  ts: string;
+  action: 'RAID1_SYNC' | 'RAID1_VERIFY' | 'VM_MODE_CHANGE' | 'VM_SPAWN' | 'GITHUB_MIRROR_SYNC';
+  summary: string;
+  checksumSha256: string;
+}
+
+export interface RaidMirrorState {
+  arrayName: '/dev/md0';
+  raidLevel: 'RAID-1 (Lustrzany 1:1 · DRBD9 + mdadm SSH+MCP)';
+  status: 'ACTIVE_SYNCED' | 'RESYNCING' | 'VERIFIED_1TO1';
+  mdstatLine: string;
+  syncPercent: number;
+  systemChecksumSha256: string;
+  mirroredFilesCount: number;
+  mirroredBytes: number;
+  mirrorDirectory: string;
+  autoMirrorOnSync: boolean;
+  lastSyncedAt: string;
+  lastVerifiedAt: string;
+  primaryLeg: RaidMirrorLegSpec;
+  mitek1MirrorLeg: RaidMirrorLegSpec;
+  vmNodes: VmNexusNodeSpec[];
+  recentEvents: RaidMirrorEventEntry[];
+}
+
+export type GithubSyncDirection = 'bidirectional' | 'pull' | 'push';
+
+export interface GithubCommitRecord {
+  sha: string;
+  message: string;
+  author: string;
+  ts: string;
+  direction: 'local' | 'remote-pull' | 'remote-push' | 'bidirectional';
+  filesCount: number;
+}
+
+export interface GithubSyncHistoryEntry {
+  id: string;
+  ts: string;
+  direction: GithubSyncDirection;
+  status: 'ok' | 'pending_token' | 'error';
+  repoFullName: string;
+  branch: string;
+  pulledFiles: number;
+  pushedFiles: number;
+  headSha: string;
+  raidMirrored: boolean;
+  summary: string;
+}
+
+export interface GithubSyncState {
+  enabled: boolean;
+  repoName: string;
+  owner: string;
+  branch: string;
+  remoteUrl: string;
+  syncMode: GithubSyncDirection;
+  autoSyncOnSystemSync: boolean;
+  mirrorToMitek1OnSync: boolean;
+  tokenConfiguredInSecrets: boolean;
+  secretEnvVarName: 'GITHUB_TOKEN';
+  authenticatedUser: string | null;
+  localGitInitialized: boolean;
+  localGitDir: string;
+  localHeadSha: string;
+  remoteHeadSha: string | null;
+  trackedFilesCount: number;
+  lastSyncAt: string | null;
+  lastSyncStatus: 'READY_WAITING_FOR_SECRET' | 'SYNCED_BIDIRECTIONAL' | 'LOCAL_COMMIT_MIRRORED' | 'ERROR';
+  lastSyncError: string | null;
+  commits: GithubCommitRecord[];
+  history: GithubSyncHistoryEntry[];
+}
+
 export interface VmTransmissionState {
   schemaVersion: number;
   syncRevision: number;
@@ -685,6 +841,8 @@ export interface VmTransmissionState {
   fleet: FleetState;
   lucyNotifications: LucyInfraNotificationsState;
   hyperspace: HyperspaceChannelState;
+  raidMirror: RaidMirrorState;
+  githubSync: GithubSyncState;
   chatMessages: NikolaChatMessage[];
   metrics: VmLiveMetrics;
   telemetryHistory: TelemetrySample[];

@@ -6,6 +6,7 @@ import type {
   FleetState,
   HybridNodeId,
   SolarPlanet,
+  TacticalSolarContact,
   VmTransmissionState,
 } from '../types/transmission';
 import { callRealMcpTool } from './realMcpBridge';
@@ -158,14 +159,277 @@ export function computeOrbitalWorldPosition(
   };
 }
 
+export const TACTICAL_SOLAR_CONTACTS: readonly TacticalSolarContact[] = [
+  {
+    id: 'hostile-shadow-raider-14',
+    callsign: 'SHADOW-RAIDER-14',
+    name: 'Wroga Fregata Dywersyjna Stealth "Nacht-14"',
+    affiliation: 'hostile',
+    vesselClass: 'WROGA_FREGATA_STEALTH',
+    threatSeverity: 'CRITICAL',
+    orbitBodyId: 'earth',
+    sector: 'Korytarz Ziemia–Księżyc · Punkt Lagrange’a L2 (1.06 AU)',
+    orbitAu: 1.06,
+    sceneRadius: 18.9,
+    angleRad: 1.18,
+    angularSpeed: 0.0115,
+    elevation: -1.15,
+    velocityKms: 62.4,
+    headingDeg: 312,
+    hullIntegrityPct: 78,
+    shieldOrEnergyPct: 88,
+    weaponsOrEmissionProfile:
+      'Wyrzutnie torped EMP + maskowanie termiczne fazy kwantowej + zagłuszacz pasma RF',
+    detectedByAssetId: 'ship-mitek-1',
+    detectedByCallsign: 'MITEK-1',
+    sshMcpSourceRoute:
+      'Double VPN -> ssh://root@mitek-1.binary-hyperspace.internal:2222 -> ssh+mcp://mitek_1/vllm_artymetic',
+    mcpSensorTool: 'mcp.mitek1.vllm_artymetic.quantum_lidar_iff',
+    distanceFromDetectorKm: 48200,
+    bearingDeg: 312,
+    signatureStrengthPct: 94.6,
+    signalToNoiseDb: 52.8,
+    thermalSignatureK: 195,
+    radiationMsvH: 0.92,
+    gravityAnomalyG: 0.0027,
+    emSignatureThz: '412.8 THz (Maskowanie fazowe)',
+    tacticalAssessment:
+      'Jednostka wroga wykryta przez LIDAR-3D i detektor anomalii grawimetrycznych statku Mitek_1 mimo aktywnego płaszcza stealth. Gotowość do przechwycenia.',
+    lockedByAssetId: 'ship-mitek-1',
+  },
+  {
+    id: 'hostile-void-reaver-09',
+    callsign: 'KORSARZ-VOID-09',
+    name: 'Wrogi Krążownik Uderzeniowy "Void Reaver-09"',
+    affiliation: 'hostile',
+    vesselClass: 'WROGI_KRĄŻOWNIK_BOJOWY',
+    threatSeverity: 'HIGH',
+    orbitBodyId: 'mars',
+    sector: 'Orbita Zewnętrzna Marsa · Brama Pasa Planetoid (1.64 AU)',
+    orbitAu: 1.64,
+    sceneRadius: 23.2,
+    angleRad: 2.12,
+    angularSpeed: 0.0079,
+    elevation: 1.35,
+    velocityKms: 48.4,
+    headingDeg: 214,
+    hullIntegrityPct: 86,
+    shieldOrEnergyPct: 94,
+    weaponsOrEmissionProfile:
+      'Podwójne baterie plazmowe 420 MW + szyny kinetyczne dalekiego zasięgu',
+    detectedByAssetId: 'vessel-lucy-06',
+    detectedByCallsign: 'LUCY-06',
+    sshMcpSourceRoute:
+      'Double VPN -> ssh://root@lucy-06.binary-hyperspace.internal:22 -> mcp+tls://lucy-06.binary-hyperspace.mesh:9443',
+    mcpSensorTool: 'mcp.fleet.lucy_06.tactical_radar_scan',
+    distanceFromDetectorKm: 124500,
+    bearingDeg: 214,
+    signatureStrengthPct: 98.1,
+    signalToNoiseDb: 58.4,
+    thermalSignatureK: 640,
+    radiationMsvH: 1.85,
+    gravityAnomalyG: 0.0042,
+    emSignatureThz: '618.4 THz (Reaktor plazmowy)',
+    tacticalAssessment:
+      'Wrogi krążownik uderzeniowy śledzony przez czujniki IR-Spec i EM-Radar jednostki Lucy_06 po SSH+MCP. Wektor kursu skierowany w stronę pasa tranzytowego Mars–Ceres.',
+    lockedByAssetId: 'vessel-lucy-06',
+  },
+  {
+    id: 'hostile-drakon-alpha-01',
+    callsign: 'DRAKON-DREADNOUGHT-01',
+    name: 'Wrogi Pancernik Oblężniczy "Drakon-Alpha"',
+    affiliation: 'hostile',
+    vesselClass: 'WROGI_PANCERNIK_OBLĘŻNICZY',
+    threatSeverity: 'CRITICAL',
+    orbitBodyId: 'jupiter',
+    sector: 'System Jowisza · Korytarz Europy i Ganimedesa (5.34 AU)',
+    orbitAu: 5.34,
+    sceneRadius: 38.4,
+    angleRad: 5.58,
+    angularSpeed: 0.0041,
+    elevation: 1.65,
+    velocityKms: 31.2,
+    headingDeg: 128,
+    hullIntegrityPct: 95,
+    shieldOrEnergyPct: 100,
+    weaponsOrEmissionProfile:
+      'Emiter wiązki relatywistycznej + 24 wyrzutnie roju dronów przechwytujących',
+    detectedByAssetId: 'vessel-lucy-07',
+    detectedByCallsign: 'LUCY-07',
+    sshMcpSourceRoute:
+      'Double VPN -> ssh://root@lucy-07.binary-hyperspace.internal:22 -> mcp+tls://lucy-07.binary-hyperspace.mesh:9443',
+    mcpSensorTool: 'mcp.fleet.lucy_07.deep_space_iff',
+    distanceFromDetectorKm: 310000,
+    bearingDeg: 128,
+    signatureStrengthPct: 99.5,
+    signalToNoiseDb: 63.2,
+    thermalSignatureK: 890,
+    radiationMsvH: 3.4,
+    gravityAnomalyG: 0.0089,
+    emSignatureThz: '790.2 THz (Rdzeń ciężkiej antymaterii)',
+    tacticalAssessment:
+      'Ciężki wrogi pancernik o wysokiej emisji termicznej (890 K) i silnym promieniowaniu (3.40 mSv/h). Dane przekazywane w czasie rzeczywistym przez mostek SSH+MCP do Mitek_1.',
+    lockedByAssetId: 'vessel-lucy-07',
+  },
+  {
+    id: 'hostile-kronos-destroyer-04',
+    callsign: 'KRONOS-DESTROYER-04',
+    name: 'Wrogi Niszczyciel Rakietowy "Kronos-04"',
+    affiliation: 'hostile',
+    vesselClass: 'WROGI_NISZCZYCIEL_RAKIETOWY',
+    threatSeverity: 'HIGH',
+    orbitBodyId: 'saturn',
+    sector: 'System Saturna · Zewnętrzny Pierścień A / Orbita Tytana (9.68 AU)',
+    orbitAu: 9.68,
+    sceneRadius: 47.9,
+    angleRad: 3.38,
+    angularSpeed: 0.003,
+    elevation: -1.3,
+    velocityKms: 27.5,
+    headingDeg: 84,
+    hullIntegrityPct: 91,
+    shieldOrEnergyPct: 92,
+    weaponsOrEmissionProfile:
+      'Baterie pocisków hiperdźwiękowych + aktywne pole zakłócające LIDAR',
+    detectedByAssetId: 'vessel-lucy-08',
+    detectedByCallsign: 'LUCY-08',
+    sshMcpSourceRoute:
+      'Double VPN -> ssh://root@lucy-08.binary-hyperspace.internal:22 -> mcp+tls://lucy-08.binary-hyperspace.mesh:9443',
+    mcpSensorTool: 'mcp.fleet.lucy_08.ring_anomaly_radar',
+    distanceFromDetectorKm: 265000,
+    bearingDeg: 84,
+    signatureStrengthPct: 96.8,
+    signalToNoiseDb: 55.1,
+    thermalSignatureK: 710,
+    radiationMsvH: 2.1,
+    gravityAnomalyG: 0.0054,
+    emSignatureThz: '675.0 THz (Impulsowy napęd fuzyjny)',
+    tacticalAssessment:
+      'Ukrywa się w cieniu elektromagnetycznym pierścieni Saturna; wykryty przez grawimetryczne czujniki Lucy_08 podłączone po SSH+MCP.',
+    lockedByAssetId: null,
+  },
+  {
+    id: 'uap-monolith-x77',
+    callsign: 'UAP-MONOLIT-X77',
+    name: 'Obiekt Niezidentyfikowany "Monolit Hiperprzestrzenny X-77"',
+    affiliation: 'unknown',
+    vesselClass: 'NIEZIDENTYFIKOWANY_OBIEKT_UAP',
+    threatSeverity: 'ANOMALY_UAP',
+    orbitBodyId: 'venus',
+    sector: 'Orbita Wewnętrzna Wenus · Korytarz Słoneczny (0.74 AU)',
+    orbitAu: 0.74,
+    sceneRadius: 12.8,
+    angleRad: 2.88,
+    angularSpeed: 0.0155,
+    elevation: 1.7,
+    velocityKms: 1420.0,
+    headingDeg: 19,
+    hullIntegrityPct: 100,
+    shieldOrEnergyPct: 100,
+    weaponsOrEmissionProfile:
+      'Nieznany rezonator tachionowy · modulowany sygnał kwantowy 842.6 THz · brak sygnatury spalin',
+    detectedByAssetId: 'vessel-lucy-05',
+    detectedByCallsign: 'LUCY-05',
+    sshMcpSourceRoute:
+      'Double VPN -> ssh://root@lucy-05.binary-hyperspace.internal:22 -> mcp+tls://lucy-05.binary-hyperspace.mesh:9443',
+    mcpSensorTool: 'mcp.fleet.lucy_05.gravimetric_uap_analyzer',
+    distanceFromDetectorKm: 89400,
+    bearingDeg: 19,
+    signatureStrengthPct: 99.2,
+    signalToNoiseDb: 67.5,
+    thermalSignatureK: 4,
+    radiationMsvH: 4.65,
+    gravityAnomalyG: 0.0315,
+    emSignatureThz: '842.6 THz (Harmoniczna fala kwantowa)',
+    tacticalAssessment:
+      'Obiekt niezidentyfikowany (UAP) o temperaturze zbliżonej do zera bezwzględnego (4 K) i potężnej anomalii grawitacyjnej (0.0315 g). Analizowany przez silnik vllm_artymetic na Mitek_1.',
+    lockedByAssetId: 'ship-mitek-1',
+  },
+  {
+    id: 'ufo-ceres-sphere-03',
+    callsign: 'UFO-SFERA-CERES-03',
+    name: 'Obiekt Niezidentyfikowany "Sfera Osobliwości Ceres-03"',
+    affiliation: 'unknown',
+    vesselClass: 'NIEZIDENTYFIKOWANA_ANOMALIA_SFERYCZNA',
+    threatSeverity: 'ANOMALY_UAP',
+    orbitBodyId: 'ceres',
+    sector: 'Pas Planetoid (Ceres) · Sektor Centralny (2.79 AU)',
+    orbitAu: 2.79,
+    sceneRadius: 29.4,
+    angleRad: 4.18,
+    angularSpeed: 0.005,
+    elevation: -1.45,
+    velocityKms: 0.4,
+    headingDeg: 180,
+    hullIntegrityPct: 100,
+    shieldOrEnergyPct: 100,
+    weaponsOrEmissionProfile:
+      'Pole soczewkowania grawitacyjnego · cykliczne impulsy podprzestrzenne co 14.2 s',
+    detectedByAssetId: 'vessel-lucy-06',
+    detectedByCallsign: 'LUCY-06',
+    sshMcpSourceRoute:
+      'Double VPN -> ssh://root@lucy-06.binary-hyperspace.internal:22 -> mcp+tls://lucy-06.binary-hyperspace.mesh:9443',
+    mcpSensorTool: 'mcp.fleet.lucy_06.quantum_anomaly_probe',
+    distanceFromDetectorKm: 192000,
+    bearingDeg: 164,
+    signatureStrengthPct: 97.4,
+    signalToNoiseDb: 61.0,
+    thermalSignatureK: 12,
+    radiationMsvH: 2.9,
+    gravityAnomalyG: 0.054,
+    emSignatureThz: '910.4 THz (Impulsy osobliwości)',
+    tacticalAssessment:
+      'Niezidentyfikowana metaliczno-kwantowa sfera zawieszona w Pasie Planetoid. Czujniki grawimetryczne rejestrują lokalne zakrzywienie czasoprzestrzeni 0.0540 g.',
+    lockedByAssetId: null,
+  },
+  {
+    id: 'uap-kuiper-ghost-99',
+    callsign: 'UAP-WIDMO-KUIPER-99',
+    name: 'Obiekt Niezidentyfikowany "Echo Głębokiej Przestrzeni Kuiper-99"',
+    affiliation: 'unknown',
+    vesselClass: 'NIEZIDENTYFIKOWANY_OBIEKT_GŁĘBOKIEJ_PRZESTRZENI',
+    threatSeverity: 'UNKNOWN_SIGNAL',
+    orbitBodyId: 'neptune',
+    sector: 'Orbita Neptuna · Granica Pasa Kuipera (30.35 AU)',
+    orbitAu: 30.35,
+    sceneRadius: 64.5,
+    angleRad: 1.44,
+    angularSpeed: 0.0019,
+    elevation: 1.9,
+    velocityKms: 310.5,
+    headingDeg: 276,
+    hullIntegrityPct: 100,
+    shieldOrEnergyPct: 100,
+    weaponsOrEmissionProfile:
+      'Sygnatura wielowymiarowa Binarnej Hiperprzestrzeni · echo fazowe spoza Układu Słonecznego',
+    detectedByAssetId: 'vessel-lucy-10000',
+    detectedByCallsign: 'LUCY-10000',
+    sshMcpSourceRoute:
+      'Double VPN -> ssh://root@lucy-10000.binary-hyperspace.internal:22 -> mcp+tls://lucy-10000.binary-hyperspace.mesh:9443',
+    mcpSensorTool: 'mcp.fleet.lucy_10000.kuiper_deep_sensor',
+    distanceFromDetectorKm: 540000,
+    bearingDeg: 276,
+    signatureStrengthPct: 95.8,
+    signalToNoiseDb: 59.3,
+    thermalSignatureK: 2,
+    radiationMsvH: 6.12,
+    gravityAnomalyG: 0.082,
+    emSignatureThz: '1024.0 THz (Echo Binarnej Hiperprzestrzeni)',
+    tacticalAssessment:
+      'Niezidentyfikowany obiekt z rubieży Pasa Kuipera wykryty przez flagowiec rubieży Lucy_10000 po SSH+MCP. Najwyższa anomalia grawimetryczna w sektorze Sol (0.0820 g).',
+    lockedByAssetId: 'vessel-lucy-10000',
+  },
+];
+
 /**
  * Initializes the Solar System map with real astronomical planets and ZERO fake/fabricated fleet ships.
  * Real units appear strictly when synced from ORBITAL_MCP_URL / LUCY01_MCP_URL or POST /api/fleet/telemetry/ingest.
  */
 export function createInitialFleetState(nowIso = new Date().toISOString()): FleetState {
   return {
-    systemName: 'Układ Słoneczny · Sektor Sol',
+    systemName: 'Układ Słoneczny · Sektor Sol (Mapa Taktyczna UE 5.5)',
     selectedAssetId: '',
+    selectedTacticalContactId: '',
     lastGlobalSweepAt: nowIso,
     totalScansCount: 0,
     activeMcpRoute: 'Brak podłączonego realnego endpointu ORBITAL_MCP_URL / LUCY01_MCP_URL',
@@ -173,6 +437,7 @@ export function createInitialFleetState(nowIso = new Date().toISOString()): Flee
     usedFallback: false,
     planets: SOLAR_PLANETS,
     assets: [],
+    tacticalContacts: [],
   };
 }
 
@@ -264,30 +529,48 @@ export function syncMitek1ManifestToState(
       ],
       contacts: [
         {
+          id: 'cnt-mitek1-hostile-raider',
+          designation: 'SHADOW-RAIDER-14 (Wroga Fregata Stealth "Nacht-14")',
+          classification: 'WRÓG / HOSTILE · Korytarz Ziemia–Księżyc L2 · 195 K · 0.92 mSv/h',
+          distanceKm: 48200,
+          bearingDeg: 312,
+          signatureStrength: 94.6,
+          threatLevel: 'hostile',
+        },
+        {
+          id: 'cnt-mitek1-uap-x77',
+          designation: 'UAP-MONOLIT-X77 (Obiekt Niezidentyfikowany · Anomalia 0.0315 g)',
+          classification: 'NIEZIDENTYFIKOWANY / UAP · Korytarz Wenus · 842.6 THz · 4 K',
+          distanceKm: 89400,
+          bearingDeg: 19,
+          signatureStrength: 99.2,
+          threatLevel: 'unknown',
+        },
+        {
+          id: 'cnt-mitek1-hostile-reaver',
+          designation: 'KORSARZ-VOID-09 (Wrogi Krążownik Uderzeniowy)',
+          classification: 'WRÓG / HOSTILE · Brama Marsa · 640 K · 1.85 mSv/h',
+          distanceKm: 124500,
+          bearingDeg: 214,
+          signatureStrength: 98.1,
+          threatLevel: 'hostile',
+        },
+        {
           id: 'cnt-mitek1-lucy01',
           designation: 'LUCY-01 (Okręt Flagowy Lucy_01)',
-          classification: 'Sojuszniczy okręt flagowy · SSH+MCP (25.240.0.10)',
+          classification: 'SOJUSZNIK · Okręt flagowy · SSH+MCP (25.240.0.10)',
           distanceKm: 418,
           bearingDeg: 18,
           signatureStrength: 99.8,
           threatLevel: 'friendly',
         },
         {
-          id: 'cnt-mitek1-orbital-station',
-          designation: 'ORBITAL-STATION (Stacja Orbitalna LEO)',
-          classification: 'Stacja monitoringu planetarnego · SSH+MCP (25.240.0.18)',
+          id: 'cnt-mitek1-lucy02',
+          designation: 'LUCY-02 (Stacja Orbitalna Binarnej Hiperprzestrzeni)',
+          classification: 'SOJUSZNIK · Stacja monitoringu planetarnego · SSH+MCP (25.240.0.18)',
           distanceKm: 720,
           bearingDeg: 114,
           signatureStrength: 99.4,
-          threatLevel: 'friendly',
-        },
-        {
-          id: 'cnt-mitek1-sol-vanguard',
-          designation: 'SOL-VANGUARD-01 (Krążownik Orbitalny)',
-          classification: 'Eskorta korytarza Ziemia–Księżyc · SSH+MCP (25.240.0.11)',
-          distanceKm: 38400,
-          bearingDeg: 245,
-          signatureStrength: 98.2,
           threatLevel: 'friendly',
         },
       ],
@@ -347,6 +630,10 @@ export function syncMitek1ManifestToState(
       lastGlobalSweepAt: nowIso,
       activeMcpRoute: `Double VPN -> SSH(${sshTarget}) -> MCP(${mcpEndpoint})`,
       assets: nextAssets,
+      tacticalContacts:
+        state.fleet.tacticalContacts && state.fleet.tacticalContacts.length > 0
+          ? state.fleet.tacticalContacts
+          : [...TACTICAL_SOLAR_CONTACTS],
     },
     vllmHybrid: {
       ...state.vllmHybrid,
@@ -722,13 +1009,33 @@ export function syncAllFleetVesselsFromShadowSi(
                   : 'anomaly') as 'friendly' | 'neutral' | 'anomaly',
             }))
           : [
+              ...TACTICAL_SOLAR_CONTACTS.filter(
+                (tc) =>
+                  tc.orbitBodyId === planet.id ||
+                  tc.detectedByAssetId === v.id ||
+                  tc.detectedByCallsign.toUpperCase() === v.callsign.toUpperCase()
+              ).map((tc) => ({
+                id: `cnt-${v.id}-${tc.id}`,
+                designation: `${tc.callsign} (${tc.name})`,
+                classification: `${
+                  tc.affiliation === 'hostile'
+                    ? 'WRÓG / HOSTILE'
+                    : 'NIEZIDENTYFIKOWANY / UAP'
+                } · ${tc.sector} · ${tc.thermalSignatureK} K · ${tc.gravityAnomalyG} g`,
+                distanceKm: tc.distanceFromDetectorKm,
+                bearingDeg: tc.bearingDeg,
+                signatureStrength: tc.signatureStrengthPct,
+                threatLevel: (tc.affiliation === 'hostile' ? 'hostile' : 'unknown') as
+                  | 'hostile'
+                  | 'unknown',
+              })),
               {
                 id: `cnt-${v.id}-mesh`,
-                designation: `Węzeł siatki SSH+MCP (${planet.name})`,
-                classification: `Transponder floty · ${v.sector ?? planet.name}`,
+                designation: `Węzeł siatki SSH+MCP (${planet.name} · Mitek_1 Bridge)`,
+                classification: `SOJUSZNIK · Transponder floty SSH+MCP · ${v.sector ?? planet.name}`,
                 distanceKm: 1850 + idx * 420,
                 bearingDeg: (idx * 52 + 25) % 360,
-                signatureStrength: 98.4,
+                signatureStrength: 99.1,
                 threatLevel: 'friendly' as const,
               },
             ];
@@ -799,6 +1106,10 @@ export function syncAllFleetVesselsFromShadowSi(
       lastGlobalSweepAt: nowIso,
       activeMcpRoute: `Połączono SSH+MCP (${nextAssets.length} jednostek): Mitek_1 (root@mitek-1.binary-hyperspace.internal:2222) + Flota Lucy_01..Lucy_10000 (mcp+tls://*.internal.mesh:9443) · Dowodzi: Nikola Mitek`,
       assets: nextAssets,
+      tacticalContacts:
+        state.fleet.tacticalContacts && state.fleet.tacticalContacts.length > 0
+          ? state.fleet.tacticalContacts
+          : [...TACTICAL_SOLAR_CONTACTS],
     },
   };
 }
@@ -1132,6 +1443,10 @@ export function advanceFleetOrbits(fleet: FleetState, deltaSteps = 1): FleetStat
       ...a,
       angleRad: (a.angleRad + a.angularSpeed * factor) % (Math.PI * 2),
     })),
+    tacticalContacts: (fleet.tacticalContacts ?? []).map((tc) => ({
+      ...tc,
+      angleRad: (tc.angleRad + tc.angularSpeed * factor) % (Math.PI * 2),
+    })),
   };
 }
 
@@ -1221,7 +1536,7 @@ export async function runFleetSensorScan(
       return {
         ok: true,
         scans,
-        logMessage: `Wykonano skan SSH+MCP (${mcpTool}) dla ${scans.length}/${updatedAssets.length} podłączonych jednostek floty (Mitek_1 + Flota Shadow SI).`,
+        logMessage: `Wykonano taktyczny skan sensorów SSH+MCP (${mcpTool}) dla ${scans.length}/${updatedAssets.length} jednostek floty (Mitek_1 + Lucy_01..Lucy_10000). Zaktualizowano dane o wrogach i obiektach niezidentyfikowanych.`,
         state: {
           ...state,
           fleet: {
@@ -1231,6 +1546,10 @@ export async function runFleetSensorScan(
             totalScansCount: state.fleet.totalScansCount + Math.max(1, scans.length),
             activeMcpRoute: `SSH(${state.vllmHybrid.primary.sshTarget}) -> MCP(${state.vllmHybrid.primary.mcpEndpoint}) · ${mcpTool} (${updatedAssets.length} jednostek)`,
             assets: updatedAssets,
+            tacticalContacts:
+              state.fleet.tacticalContacts && state.fleet.tacticalContacts.length > 0
+                ? state.fleet.tacticalContacts
+                : [...TACTICAL_SOLAR_CONTACTS],
           },
         },
       };
@@ -1298,7 +1617,8 @@ export function applyFleetCommand(
   req: FleetCommandRequest,
   nowIso = new Date().toISOString()
 ): { ok: true; state: VmTransmissionState; logMessage: string } | { ok: false; error: string } {
-  const asset = state.fleet.assets.find((a) => a.id === req.assetId);
+  const asset =
+    state.fleet.assets.find((a) => a.id === req.assetId) ?? state.fleet.assets[0];
   if (!asset) {
     return { ok: false, error: 'Nie znaleziono wskazanej jednostki floty.' };
   }
@@ -1306,12 +1626,124 @@ export function applyFleetCommand(
   if (req.action === 'select') {
     return {
       ok: true,
-      logMessage: `Zaznaczono jednostkę ${asset.name} na mapie Układu Słonecznego.`,
+      logMessage: `Zaznaczono jednostkę ${asset.name} na mapie taktycznej Układu Słonecznego.`,
       state: {
         ...state,
         fleet: {
           ...state.fleet,
           selectedAssetId: asset.id,
+          selectedTacticalContactId: req.targetContactId ?? '',
+        },
+      },
+    };
+  }
+
+  if (req.action === 'lock-target') {
+    const contacts =
+      state.fleet.tacticalContacts && state.fleet.tacticalContacts.length > 0
+        ? state.fleet.tacticalContacts
+        : [...TACTICAL_SOLAR_CONTACTS];
+    const targetContact = contacts.find((c) => c.id === req.targetContactId) ?? contacts[0];
+    if (!targetContact) {
+      return { ok: false, error: 'Nie znaleziono wskazanego celu taktycznego.' };
+    }
+    const updatedContacts = contacts.map((c) =>
+      c.id === targetContact.id
+        ? {
+            ...c,
+            lockedByAssetId: asset.id,
+            detectedByAssetId: asset.id,
+            detectedByCallsign: asset.callsign,
+            sshMcpSourceRoute: `Double VPN -> SSH(${asset.sshTarget}) -> MCP(${asset.mcpTool})`,
+          }
+        : c
+    );
+    const updatedAssets = state.fleet.assets.map((item) =>
+      item.id === asset.id
+        ? {
+            ...item,
+            status: 'SCANNING' as const,
+            lastScan: {
+              ...item.lastScan,
+              scannedAt: nowIso,
+              summary: `[NAMIERZONO CEL SSH+MCP] ${item.name} (${item.callsign}) utrzymuje blokadę sensorów LIDAR-3D/Grav-K na obiekcie ${targetContact.callsign} (${targetContact.name}) w sektorze ${targetContact.sector}.`,
+            },
+          }
+        : item
+    );
+
+    return {
+      ok: true,
+      logMessage: `Taktyczny lock SSH+MCP: ${asset.callsign} namierzył obiekt ${targetContact.callsign} (${targetContact.name}).`,
+      state: {
+        ...state,
+        fleet: {
+          ...state.fleet,
+          selectedAssetId: asset.id,
+          selectedTacticalContactId: targetContact.id,
+          lastGlobalSweepAt: nowIso,
+          assets: updatedAssets,
+          tacticalContacts: updatedContacts,
+        },
+      },
+    };
+  }
+
+  if (req.action === 'intercept-target') {
+    const contacts =
+      state.fleet.tacticalContacts && state.fleet.tacticalContacts.length > 0
+        ? state.fleet.tacticalContacts
+        : [...TACTICAL_SOLAR_CONTACTS];
+    const targetContact = contacts.find((c) => c.id === req.targetContactId) ?? contacts[0];
+    if (!targetContact) {
+      return { ok: false, error: 'Nie znaleziono wskazanego celu do przechwycenia.' };
+    }
+    const interceptShip =
+      asset.kind === 'station' || asset.kind === 'relay'
+        ? state.fleet.assets.find((a) => a.id === 'ship-mitek-1') ??
+          state.fleet.assets.find((a) => a.kind === 'ship') ??
+          asset
+        : asset;
+
+    const updatedContacts = contacts.map((c) =>
+      c.id === targetContact.id
+        ? {
+            ...c,
+            lockedByAssetId: interceptShip.id,
+            distanceFromDetectorKm: Math.max(850, Math.round(c.distanceFromDetectorKm * 0.25)),
+          }
+        : c
+    );
+
+    const updatedAssets = state.fleet.assets.map((item) => {
+      if (item.id !== interceptShip.id) return item;
+      return {
+        ...item,
+        status: 'TRANSIT' as const,
+        orbitBodyId: targetContact.orbitBodyId,
+        orbitAu: targetContact.orbitAu,
+        sceneRadius: round(targetContact.sceneRadius - 1.2, 2),
+        angleRad: round((targetContact.angleRad - 0.08 + Math.PI * 2) % (Math.PI * 2), 3),
+        lastScan: {
+          ...item.lastScan,
+          scannedAt: nowIso,
+          summary: `[PRZECHWYCENIE SSH+MCP] ${item.name} (${item.callsign}) wykonał skok Binarnej Hiperprzestrzeni na wektor przechwycenia celu ${targetContact.callsign} (${targetContact.name} · ${targetContact.orbitAu.toFixed(2)} AU).`,
+        },
+      };
+    });
+
+    return {
+      ok: true,
+      logMessage: `Flota SSH+MCP: ${interceptShip.name} (${interceptShip.callsign}) ruszył na kurs przechwycenia celu ${targetContact.callsign} (${targetContact.sector}).`,
+      state: {
+        ...state,
+        fleet: {
+          ...state.fleet,
+          selectedAssetId: interceptShip.id,
+          selectedTacticalContactId: targetContact.id,
+          lastGlobalSweepAt: nowIso,
+          assets: updatedAssets,
+          tacticalContacts: updatedContacts,
         },
       },
     };

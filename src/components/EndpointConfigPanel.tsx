@@ -1,5 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Cpu, Lock, Save, ShieldAlert, ShieldCheck, Sparkles, Users } from 'lucide-react';
+import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Check,
+  Cpu,
+  GitBranch,
+  HardDrive,
+  Lock,
+  RefreshCw,
+  Save,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  Users,
+} from 'lucide-react';
+import { createInitialGithubSyncState, createInitialRaidMirrorState } from '../core/githubRaidMirror';
 import { QUALITY_PROFILES } from '../core/vmEngine';
 import {
   getVllmModelSpec,
@@ -9,6 +24,7 @@ import {
 } from '../core/vllmHybrid';
 import type {
   DoubleVpnPatch,
+  GithubSyncDirection,
   HybridNodeHealth,
   StreamQualityProfile,
   TransmissionEndpointConfig,
@@ -23,6 +39,8 @@ interface EndpointConfigPanelProps {
   state: VmTransmissionState;
   clientId: string | null;
   vncPassword: string;
+  githubSyncing?: boolean;
+  raidBusy?: boolean;
   onVncPasswordChange: (password: string) => void;
   onSaveEndpoint: (
     patch: Partial<TransmissionEndpointConfig>
@@ -33,6 +51,19 @@ interface EndpointConfigPanelProps {
   onSaveDoubleVpn: (
     patch: DoubleVpnPatch
   ) => Promise<{ ok: boolean; blocked?: boolean; message?: string; error?: string }>;
+  onSyncGithub?: (
+    direction?: GithubSyncDirection,
+    commitMessage?: string
+  ) => Promise<{ ok: boolean; status?: string; message?: string; error?: string }>;
+  onUpdateGithubConfig?: (patch: {
+    repoName?: string;
+    owner?: string;
+    branch?: string;
+    syncMode?: GithubSyncDirection;
+    autoSyncOnSystemSync?: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onSyncRaidMirror?: (reason?: string) => Promise<{ ok: boolean; error?: string }>;
+  onVerifyRaidMirror?: () => Promise<{ ok: boolean; parityMatch?: boolean; error?: string }>;
 }
 
 function formatShortTime(iso: string): string {
@@ -51,11 +82,34 @@ export const EndpointConfigPanel: React.FC<EndpointConfigPanelProps> = ({
   state,
   clientId,
   vncPassword,
+  githubSyncing = false,
+  raidBusy = false,
   onVncPasswordChange,
   onSaveEndpoint,
   onSaveVllmHybrid,
   onSaveDoubleVpn,
+  onSyncGithub,
+  onUpdateGithubConfig,
+  onSyncRaidMirror,
+  onVerifyRaidMirror,
 }) => {
+  const githubSync = state.githubSync ?? createInitialGithubSyncState(state.lastSyncedAt);
+  const raidMirror =
+    state.raidMirror ??
+    createInitialRaidMirrorState(
+      state.lastSyncedAt,
+      state.resources.hostTotalVcpu,
+      state.metrics.memTotalGb,
+      state.resources.hostTotalStorageGb
+    );
+
+  // GitHub Nicole bidirectional sync form state
+  const [ghRepoName, setGhRepoName] = useState(githubSync.repoName || 'Nicole');
+  const [ghOwner, setGhOwner] = useState(githubSync.owner || '');
+  const [ghBranch, setGhBranch] = useState(githubSync.branch || 'main');
+  const [ghAutoSync, setGhAutoSync] = useState(githubSync.autoSyncOnSystemSync);
+  const [ghFeedback, setGhFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
   const [stationName, setStationName] = useState(state.endpoint.stationName);
   const [vmName, setVmName] = useState(state.endpoint.vmName);
   const [transportMode, setTransportMode] = useState<TransportMode>(
@@ -103,6 +157,13 @@ export const EndpointConfigPanel: React.FC<EndpointConfigPanelProps> = ({
   } | null>(null);
 
   useEffect(() => {
+    setGhRepoName(githubSync.repoName || 'Nicole');
+    setGhOwner(githubSync.owner || '');
+    setGhBranch(githubSync.branch || 'main');
+    setGhAutoSync(githubSync.autoSyncOnSystemSync);
+  }, [githubSync.repoName, githubSync.owner, githubSync.branch, githubSync.autoSyncOnSystemSync]);
+
+  useEffect(() => {
     setStationName(state.endpoint.stationName);
     setVmName(state.endpoint.vmName);
     setTransportMode(state.endpoint.transportMode);
@@ -131,6 +192,46 @@ export const EndpointConfigPanel: React.FC<EndpointConfigPanelProps> = ({
     setFallbackModel(state.vllmHybrid.fallback.vllmModel);
     setFallbackHealth(state.vllmHybrid.fallback.health);
   }, [state.vllmHybrid]);
+
+  const handleSaveGithubConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateGithubConfig) return;
+    setGhFeedback(null);
+    const res = await onUpdateGithubConfig({
+      repoName: ghRepoName.trim() || 'Nicole',
+      owner: ghOwner.trim(),
+      branch: ghBranch.trim() || 'main',
+      syncMode: 'bidirectional',
+      autoSyncOnSystemSync: ghAutoSync,
+    });
+    if (res.ok) {
+      setGhFeedback({
+        kind: 'ok',
+        text: `Zapisano konfigurację obustronnej synchronizacji GitHub z repozytorium: ${ghRepoName.trim() || 'Nicole'} (branch: ${ghBranch.trim() || 'main'}).`,
+      });
+    } else if (res.error) {
+      setGhFeedback({ kind: 'err', text: res.error });
+    }
+  };
+
+  const handleTriggerGithubSync = async (direction: GithubSyncDirection) => {
+    if (!onSyncGithub) return;
+    setGhFeedback(null);
+    const res = await onSyncGithub(direction);
+    if (res.ok) {
+      setGhFeedback({
+        kind: 'ok',
+        text:
+          res.message ||
+          `Wykonano synchronizację GitHub (${direction}) z repozytorium ${ghRepoName} oraz lustrzaną replikację RAID-1 na Mitek_1.`,
+      });
+    } else {
+      setGhFeedback({
+        kind: 'err',
+        text: res.error || res.message || 'Błąd synchronizacji GitHub Nicole.',
+      });
+    }
+  };
 
   const handleVpnModeSelect = async (mode: VpnConnectionMode) => {
     setVpnFeedback(null);
@@ -252,6 +353,260 @@ export const EndpointConfigPanel: React.FC<EndpointConfigPanelProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Full GitHub Bidirectional Sync (repo: Nicole · Secrets: GITHUB_TOKEN) + RAID-1 Mitek_1 Mirror Panel */}
+      <section
+        data-testid="github-nicole-raid1-panel"
+        className="border border-cyan-500/40 bg-[#0e131d] p-6 space-y-5"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800 pb-4">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <GitBranch className="w-4 h-4 text-cyan-400" />
+              <h2 className="font-display text-lg font-semibold text-slate-100">
+                Pełna integracja GitHub (Synchronizacja Obustronna Pull ⇄ Push) · Repozytorium:{' '}
+                <span className="text-cyan-300 font-mono">{githubSync.repoName}</span> + Macierz
+                Lustrzana RAID-1 (<span className="text-emerald-300 font-mono">Mitek_1</span>)
+              </h2>
+            </div>
+            <p className="text-xs font-mono text-slate-400">
+              Token autoryzacji odczytywany bezpiecznie po stronie serwera ze zmiennej{' '}
+              <code className="text-cyan-300">{githubSync.secretEnvVarName}</code> w panelu{' '}
+              <strong className="text-slate-200">Secrets</strong> · Lokalny silnik Git:{' '}
+              <span className="text-emerald-300">{githubSync.localGitDir}</span> · Lustro 1:1:{' '}
+              <span className="text-emerald-300">
+                {raidMirror.arrayName} [UU] {raidMirror.syncPercent}% (
+                {raidMirror.mitek1MirrorLeg.vmId})
+              </span>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              data-testid="github-token-secret-status"
+              className={`px-2.5 py-1 text-xs font-mono border ${
+                githubSync.tokenConfiguredInSecrets
+                  ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300 font-semibold'
+                  : 'border-amber-500/50 bg-amber-500/15 text-amber-200 font-semibold'
+              }`}
+            >
+              {githubSync.tokenConfiguredInSecrets
+                ? `TOKEN W SECRETS: AKTYWNY (${githubSync.owner ? `${githubSync.owner}/${githubSync.repoName}` : githubSync.repoName})`
+                : `OCZEKUJE NA TOKEN W SECRETS (${githubSync.secretEnvVarName})`}
+            </span>
+
+            <button
+              type="button"
+              data-testid="github-bidirectional-sync-btn"
+              onClick={() => void handleTriggerGithubSync('bidirectional')}
+              disabled={githubSyncing}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-mono font-semibold bg-cyan-500 text-slate-950 hover:bg-cyan-400 disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${githubSyncing ? 'animate-spin' : ''}`} />
+              Synchronizuj obustronnie (Pull ⇄ Push)
+            </button>
+
+            <button
+              type="button"
+              data-testid="github-pull-btn"
+              onClick={() => void handleTriggerGithubSync('pull')}
+              disabled={githubSyncing}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono border border-slate-700 bg-[#07090e] text-slate-200 hover:border-cyan-400 disabled:opacity-50 cursor-pointer"
+            >
+              <ArrowDownToLine className="w-3.5 h-3.5 text-cyan-400" />
+              Pull ← {githubSync.repoName}
+            </button>
+
+            <button
+              type="button"
+              data-testid="github-push-btn"
+              onClick={() => void handleTriggerGithubSync('push')}
+              disabled={githubSyncing}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono border border-slate-700 bg-[#07090e] text-slate-200 hover:border-emerald-400 disabled:opacity-50 cursor-pointer"
+            >
+              <ArrowUpFromLine className="w-3.5 h-3.5 text-emerald-400" />
+              Push → {githubSync.repoName}
+            </button>
+          </div>
+        </div>
+
+        {/* Configuration Form + RAID-1 1:1 Mirror Summary */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <form onSubmit={handleSaveGithubConfig} className="lg:col-span-7 space-y-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label
+                  htmlFor="gh-repo-name-input"
+                  className="block text-[11px] font-mono text-slate-400 uppercase"
+                >
+                  Repozytorium GitHub
+                </label>
+                <input
+                  id="gh-repo-name-input"
+                  data-testid="gh-repo-name-input"
+                  type="text"
+                  value={ghRepoName}
+                  onChange={(e) => setGhRepoName(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#07090e] border border-slate-700 text-slate-100 focus:border-cyan-500"
+                  required
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="gh-owner-input"
+                  className="block text-[11px] font-mono text-slate-400 uppercase"
+                >
+                  Właściciel / Organizacja (auto z tokena)
+                </label>
+                <input
+                  id="gh-owner-input"
+                  type="text"
+                  value={ghOwner}
+                  onChange={(e) => setGhOwner(e.target.value)}
+                  placeholder="Auto-detekcja po wpisaniu GITHUB_TOKEN"
+                  className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#07090e] border border-slate-700 text-slate-100 focus:border-cyan-500"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label
+                  htmlFor="gh-branch-input"
+                  className="block text-[11px] font-mono text-slate-400 uppercase"
+                >
+                  Gałąź (Branch)
+                </label>
+                <input
+                  id="gh-branch-input"
+                  type="text"
+                  value={ghBranch}
+                  onChange={(e) => setGhBranch(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs font-mono bg-[#07090e] border border-slate-700 text-slate-100 focus:border-cyan-500"
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <label className="inline-flex items-center gap-2 text-xs font-mono text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={ghAutoSync}
+                  onChange={(e) => setGhAutoSync(e.target.checked)}
+                  className="accent-cyan-500 w-4 h-4 shrink-0"
+                />
+                <span>
+                  Automatyczna obustronna synchronizacja z repozytorium{' '}
+                  <strong className="text-cyan-300">{ghRepoName || 'Nicole'}</strong> + replikacja
+                  RAID-1 przy każdym kliknięciu „Synchronizuj system”
+                </span>
+              </label>
+
+              <button
+                type="submit"
+                data-testid="gh-save-config-btn"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-mono font-semibold border border-cyan-500/60 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                Zapisz konfigurację GitHub Nicole
+              </button>
+            </div>
+
+            <div className="border border-slate-800 bg-[#07090e] p-3 text-xs font-mono text-slate-300 space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Lokalny commit HEAD:{' '}
+                  <code className="text-cyan-300">{githubSync.localHeadSha}</code> · Zdalny HEAD:{' '}
+                  <code className="text-emerald-300">
+                    {githubSync.remoteHeadSha ?? 'oczekuje na GITHUB_TOKEN'}
+                  </code>
+                </span>
+                <span>
+                  Remote: <code className="text-cyan-300">{githubSync.remoteUrl}</code>
+                </span>
+              </div>
+              <div className="text-slate-400">
+                {githubSync.history[0]?.summary ??
+                  'Skonfigurowano obustronną synchronizację GitHub (repozytorium: Nicole) oraz lustro RAID-1 na statku Mitek_1.'}
+              </div>
+            </div>
+          </form>
+
+          {/* Right: RAID-1 Mirror Array Status Card (Linux_Shadow_SI_VM <-> VM_Mitek_1_Mirror_RAID1) */}
+          <div className="lg:col-span-5 border border-emerald-500/35 bg-[#07090e] p-4 space-y-3 text-xs font-mono">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold">
+                <HardDrive className="w-4 h-4 text-emerald-400" />
+                Macierz Lustrzana {raidMirror.raidLevel} ({raidMirror.arrayName})
+              </span>
+              <span className="px-2 py-0.5 bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                [UU] {raidMirror.syncPercent}%
+              </span>
+            </div>
+
+            <div className="space-y-1 text-[11px] text-slate-300">
+              <div>
+                • Noga #0 (Primary): <strong className="text-slate-100">{raidMirror.primaryLeg.vmId}</strong> ({raidMirror.primaryLeg.devicePath})
+              </div>
+              <div>
+                • Noga #1 (Lustro 1:1):{' '}
+                <strong className="text-cyan-300">{raidMirror.mitek1MirrorLeg.vmId}</strong> na statku{' '}
+                <strong className="text-white">Mitek_1</strong> ({raidMirror.mitek1MirrorLeg.devicePath})
+              </div>
+              <div>
+                • Katalog lustra:{' '}
+                <code className="text-cyan-300">{raidMirror.mirrorDirectory}</code> (
+                {raidMirror.mirroredFilesCount} plików)
+              </div>
+              <div>
+                • Suma parzystości SHA-256:{' '}
+                <code className="text-emerald-300">
+                  {raidMirror.systemChecksumSha256.slice(0, 24)}...
+                </code>
+              </div>
+            </div>
+
+            <div className="pt-1 flex flex-wrap items-center gap-2">
+              {onSyncRaidMirror && (
+                <button
+                  type="button"
+                  data-testid="connection-raid-sync-btn"
+                  onClick={() => void onSyncRaidMirror()}
+                  disabled={raidBusy}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono font-semibold bg-emerald-500 text-slate-950 hover:bg-emerald-400 disabled:opacity-50 cursor-pointer"
+                >
+                  <HardDrive className="w-3.5 h-3.5" />
+                  Synchronizuj RAID-1 (1:1 → Mitek_1)
+                </button>
+              )}
+              {onVerifyRaidMirror && (
+                <button
+                  type="button"
+                  data-testid="connection-raid-verify-btn"
+                  onClick={() => void onVerifyRaidMirror()}
+                  disabled={raidBusy}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-mono border border-slate-700 bg-[#0e131d] text-slate-200 hover:border-cyan-400 disabled:opacity-50 cursor-pointer"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" />
+                  Weryfikuj parzystość
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {ghFeedback && (
+          <div
+            className={`px-3.5 py-2 text-xs font-mono border ${
+              ghFeedback.kind === 'ok'
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                : 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+            }`}
+          >
+            {ghFeedback.text}
+          </div>
+        )}
+      </section>
+
       {/* Strict Double VPN-Only Enforcement Policy Panel */}
       <form
         onSubmit={handleVpnSubmit}
@@ -489,9 +844,9 @@ export const EndpointConfigPanel: React.FC<EndpointConfigPanelProps> = ({
                     : 'border-slate-800 bg-[#07090e] text-slate-400 hover:border-slate-700'
                 }`}
               >
-                <div className="text-sm font-medium">Unreal Engine 5.5</div>
+                <div className="text-sm font-medium">Unreal Engine 5.6 Enterprise Apex</div>
                 <div className="mt-0.5 text-xs font-mono text-slate-400">
-                  Lumen / Nanite 3D + Pixel Streaming
+                  MegaLights / Lumen GI / Nanite Tessellation 3D + Pixel Streaming 2.0
                 </div>
               </button>
 
